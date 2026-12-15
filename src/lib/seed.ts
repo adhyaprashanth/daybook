@@ -24,7 +24,7 @@ export function createSampleStore(): DaybookStore {
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
-    currencySymbol: '$',
+    currencySymbol: '₹',
     habits: [],
     days: {},
     learningLogs: [],

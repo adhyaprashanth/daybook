@@ -381,7 +381,6 @@ export default function App() {
 
         <ExpensesCard
           selectedDate={selectedDate}
-          currencySymbol={store.currencySymbol}
           expenses={store.expenses}
           onAddExpense={handleAddExpense}
           onDeleteExpense={handleDeleteExpense}
@@ -407,9 +406,6 @@ export default function App() {
           onImportStore={(next) => setStore(next)}
           onResetSample={() => setStore(createSampleStore())}
           onRestoreHabit={handleRestoreHabit}
-          onChangeCurrency={(currencySymbol) =>
-            setStore((prev) => ({ ...prev, currencySymbol }))
-          }
         />
       )}
       </div>

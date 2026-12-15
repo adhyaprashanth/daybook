@@ -5,7 +5,6 @@ import { getMonthPrefix, getWeekStartKey } from '../lib/dates';
 
 interface ExpensesCardProps {
   selectedDate: DateKey;
-  currencySymbol: string;
   expenses: ExpenseEntry[];
   onAddExpense: (amount: number, category: ExpenseCategory, label: string) => void;
   onDeleteExpense: (id: string) => void;
@@ -21,7 +20,6 @@ const EXPENSE_CATEGORIES: ExpenseCategory[] = [
 
 export function ExpensesCard({
   selectedDate,
-  currencySymbol,
   expenses,
   onAddExpense,
   onDeleteExpense,
@@ -44,7 +42,7 @@ export function ExpensesCard({
     .filter((e) => getMonthPrefix(e.date) === monthPrefix && e.date <= selectedDate)
     .reduce((sum, e) => sum + e.amount, 0);
 
-  const formatMoney = (val: number) => `${currencySymbol}${val.toFixed(2)}`;
+  const formatMoney = (val: number) => `₹${val.toFixed(2)}`;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

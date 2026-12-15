@@ -18,7 +18,10 @@ export function loadStore(): DaybookStore {
       saveStore(seeded);
       return seeded;
     }
-    return parsed;
+    return {
+      ...parsed,
+      currencySymbol: '₹',
+    };
   } catch {
     return createSampleStore();
   }

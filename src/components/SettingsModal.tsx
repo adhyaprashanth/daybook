@@ -10,10 +10,7 @@ interface SettingsModalProps {
   onImportStore: (next: DaybookStore) => void;
   onResetSample: () => void;
   onRestoreHabit: (habitId: string) => void;
-  onChangeCurrency: (symbol: string) => void;
 }
-
-const CURRENCIES = ['$', '€', '£', '₹', '¥'];
 
 export function SettingsModal({
   store,
@@ -21,7 +18,6 @@ export function SettingsModal({
   onImportStore,
   onResetSample,
   onRestoreHabit,
-  onChangeCurrency,
 }: SettingsModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -115,24 +111,6 @@ export function SettingsModal({
               onChange={handleFileChange}
               className="visually-hidden"
             />
-          </div>
-        </div>
-
-        <hr className="divider" />
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <h3 style={{ fontSize: 'var(--text-md)' }}>Currency symbol</h3>
-          <div className="pill-group" role="group" aria-label="Currency symbol">
-            {CURRENCIES.map((sym) => (
-              <button
-                key={sym}
-                type="button"
-                className={`pill mono ${store.currencySymbol === sym ? 'pill--active' : ''}`}
-                onClick={() => onChangeCurrency(sym)}
-              >
-                {sym}
-              </button>
-            ))}
           </div>
         </div>
 
