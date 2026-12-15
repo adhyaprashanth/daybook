@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookMarked, Flame, Settings } from 'lucide-react';
+import { Flame, Settings } from 'lucide-react';
 import type {
   DateKey,
   DaybookStore,
@@ -292,10 +292,7 @@ export default function App() {
       <div className="app-shell">
         <header className="topbar">
           <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              <BookMarked size={18} />
-            </span>
-            <span className="brand-title">Daybook</span>
+            <span className="brand-title">Tracker</span>
           </div>
 
           <nav className="topbar-links" aria-label="Quick sections">
