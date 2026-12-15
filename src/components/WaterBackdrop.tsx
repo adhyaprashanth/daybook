@@ -7,7 +7,9 @@ interface KoiFish {
   speed: number;
   length: number;
   bodyColor: string;
-  spotColor: string;
+  midShade: string;
+  bellyShade: string;
+  patches: { t: number; offset: number; rx: number; ry: number; color: string; edgeColor: string }[];
   phase: number;
   turnRate: number;
 }
@@ -75,21 +77,31 @@ export function WaterBackdrop() {
         x: 0.55,
         y: 0.28,
         angle: 0.4,
-        speed: 0.018,
-        length: 68,
-        bodyColor: '#f6f3ee',
-        spotColor: '#d9482b',
+        speed: 0.016,
+        length: 92,
+        bodyColor: '#faf7f2',
+        midShade: '#ebe6de',
+        bellyShade: '#c6c0b7',
+        patches: [
+          { t: 0.20, offset: -0.03, rx: 0.15, ry: 0.11, color: '#dc4424', edgeColor: '#b32d14' },
+          { t: 0.45, offset: 0.04, rx: 0.16, ry: 0.11, color: '#e45230', edgeColor: '#b83217' },
+          { t: 0.68, offset: -0.02, rx: 0.10, ry: 0.08, color: '#dc4424', edgeColor: '#b32d14' },
+        ],
         phase: 0,
-        turnRate: 0.18,
+        turnRate: 0.16,
       },
       {
         x: 0.72,
         y: 0.52,
         angle: -2.4,
         speed: 0.014,
-        length: 58,
-        bodyColor: '#e7b13c',
-        spotColor: '#f7e5b4',
+        length: 82,
+        bodyColor: '#f2c852',
+        midShade: '#dda932',
+        bellyShade: '#ae7f19',
+        patches: [
+          { t: 0.35, offset: 0.0, rx: 0.26, ry: 0.09, color: '#fae28e', edgeColor: '#e5b83b' },
+        ],
         phase: 2.1,
         turnRate: -0.14,
       },
@@ -97,10 +109,16 @@ export function WaterBackdrop() {
         x: 0.36,
         y: 0.68,
         angle: -0.6,
-        speed: 0.016,
-        length: 62,
-        bodyColor: '#f5f2ec',
-        spotColor: '#26292c',
+        speed: 0.015,
+        length: 86,
+        bodyColor: '#f7f4ef',
+        midShade: '#e7e2da',
+        bellyShade: '#c4bfb6',
+        patches: [
+          { t: 0.22, offset: 0.02, rx: 0.13, ry: 0.10, color: '#24272c', edgeColor: '#101215' },
+          { t: 0.46, offset: -0.03, rx: 0.14, ry: 0.10, color: '#e04f2a', edgeColor: '#b33214' },
+          { t: 0.68, offset: 0.02, rx: 0.09, ry: 0.07, color: '#24272c', edgeColor: '#101215' },
+        ],
         phase: 4.2,
         turnRate: 0.15,
       },
@@ -159,7 +177,72 @@ export function WaterBackdrop() {
       const px = koi.x * vw;
       const py = koi.y * vh;
       const len = koi.length;
-      const sway = Math.sin(t * 3.2 + koi.phase) * 0.16;
+
+      const segments = 10;
+      const spineX: number[] = [];
+      const spineY: number[] = [];
+      const widths = [0.055, 0.125, 0.145, 0.14, 0.122, 0.095, 0.068, 0.044, 0.025, 0.012];
+
+      for (let i = 0; i < segments; i++) {
+        const u = i / (segments - 1);
+        const amp = Math.pow(u, 1.4) * len * 0.11;
+        const wave = Math.sin(t * 4.2 + koi.phase - u * 3.5) * amp;
+        spineX.push((0.38 - u) * len);
+        spineY.push(wave);
+      }
+
+      const drawRayedFin = (
+        anchorIdx: number,
+        side: 1 | -1,
+        finLen: number,
+        finWid: number,
+        sweep: number,
+      ) => {
+        const ax = spineX[anchorIdx];
+        const ay = spineY[anchorIdx];
+        const flutter = Math.sin(t * 4.2 + koi.phase - 1.2) * 0.18 * side;
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(side * sweep + flutter);
+
+        const fg = ctx.createLinearGradient(0, 0, -finLen, side * finWid * 0.5);
+        fg.addColorStop(0, 'rgba(255, 250, 242, 0.8)');
+        fg.addColorStop(1, 'rgba(255, 250, 242, 0.22)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(-finLen * 0.45, side * finWid, -finLen, side * finWid * 0.42);
+        ctx.quadraticCurveTo(-finLen * 0.55, 0, 0, 0);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(215, 205, 190, 0.42)';
+        ctx.lineWidth = 0.6;
+        for (let r = 1; r <= 3; r++) {
+          const frac = r / 4;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(-finLen * 0.85, side * finWid * frac * 0.65);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+
+      const buildBodyPath = () => {
+        ctx.beginPath();
+        for (let i = 0; i < segments; i++) {
+          const w = widths[i] * len;
+          const x = spineX[i];
+          const y = spineY[i] - w;
+          if (i === 0) ctx.moveTo(spineX[0] + len * 0.04, spineY[0]);
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(spineX[segments - 1], spineY[segments - 1]);
+        for (let i = segments - 1; i >= 0; i--) {
+          const w = widths[i] * len;
+          ctx.lineTo(spineX[i], spineY[i] + w);
+        }
+        ctx.closePath();
+      };
 
       ctx.save();
       ctx.translate(px, py);
@@ -167,37 +250,95 @@ export function WaterBackdrop() {
 
       // Soft underwater shadow
       ctx.save();
-      ctx.translate(6, 12);
-      ctx.fillStyle = 'rgba(20, 42, 38, 0.22)';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, len * 0.46, len * 0.15, 0, 0, Math.PI * 2);
+      ctx.translate(8, 15);
+      buildBodyPath();
+      ctx.fillStyle = 'rgba(14, 34, 30, 0.26)';
       ctx.fill();
       ctx.restore();
 
-      // Tail fin
-      ctx.fillStyle = koi.bodyColor;
-      ctx.globalAlpha = 0.85;
+      drawRayedFin(2, -1, len * 0.23, len * 0.15, 0.72);
+      drawRayedFin(2, 1, len * 0.23, len * 0.15, 0.72);
+      drawRayedFin(5, -1, len * 0.14, len * 0.09, 0.62);
+      drawRayedFin(5, 1, len * 0.14, len * 0.09, 0.62);
+
+      // Forked rayed caudal tail fin
+      const tx = spineX[segments - 1];
+      const ty = spineY[segments - 1];
+      const tailSway = Math.sin(t * 4.2 + koi.phase - 4.1) * len * 0.095;
+      const tailGrad = ctx.createLinearGradient(tx, ty, tx - len * 0.25, ty + tailSway);
+      tailGrad.addColorStop(0, 'rgba(255, 250, 244, 0.85)');
+      tailGrad.addColorStop(1, 'rgba(255, 250, 244, 0.28)');
+      ctx.fillStyle = tailGrad;
       ctx.beginPath();
-      ctx.moveTo(-len * 0.35, 0);
-      ctx.quadraticCurveTo(-len * 0.55, -len * 0.14 + sway * 18, -len * 0.64, -len * 0.1 + sway * 24);
-      ctx.quadraticCurveTo(-len * 0.52, sway * 12, -len * 0.64, len * 0.1 + sway * 24);
-      ctx.quadraticCurveTo(-len * 0.55, len * 0.14 + sway * 18, -len * 0.35, 0);
+      ctx.moveTo(tx + 2, ty);
+      ctx.quadraticCurveTo(tx - len * 0.14, ty - len * 0.16 + tailSway, tx - len * 0.25, ty - len * 0.12 + tailSway);
+      ctx.quadraticCurveTo(tx - len * 0.12, ty + tailSway * 0.5, tx - len * 0.25, ty + len * 0.12 + tailSway);
+      ctx.quadraticCurveTo(tx - len * 0.14, ty + len * 0.16 + tailSway, tx + 2, ty);
       ctx.fill();
 
-      // Body
-      ctx.globalAlpha = 0.92;
-      ctx.fillStyle = koi.bodyColor;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, len * 0.42, len * 0.14, 0, 0, Math.PI * 2);
+      // 3D cylindrical body shading clipped to body
+      ctx.save();
+      buildBodyPath();
+      const bodyGrad = ctx.createLinearGradient(0, -len * 0.15, 0, len * 0.15);
+      bodyGrad.addColorStop(0, koi.bellyShade);
+      bodyGrad.addColorStop(0.28, koi.midShade);
+      bodyGrad.addColorStop(0.5, koi.baseColor);
+      bodyGrad.addColorStop(0.72, koi.midShade);
+      bodyGrad.addColorStop(1, koi.bellyShade);
+      ctx.fillStyle = bodyGrad;
       ctx.fill();
+      ctx.clip();
 
-      // Markings
-      ctx.fillStyle = koi.spotColor;
+      for (const patch of koi.patches) {
+        const idx = Math.min(segments - 1, Math.max(0, Math.round(patch.t * (segments - 1))));
+        const px0 = spineX[idx];
+        const py0 = spineY[idx] + patch.offset * len;
+        const pg = ctx.createRadialGradient(px0, py0, 1, px0, py0, patch.rx * len);
+        pg.addColorStop(0, patch.color);
+        pg.addColorStop(0.8, patch.color);
+        pg.addColorStop(1, patch.edgeColor);
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.ellipse(px0, py0, patch.rx * len, patch.ry * len, 0.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Glossy dorsal specular highlight
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.ellipse(len * 0.12, -len * 0.02, len * 0.13, len * 0.09, 0.2, 0, Math.PI * 2);
+      ctx.moveTo(spineX[1], spineY[1]);
+      for (let i = 2; i <= 6; i++) {
+        ctx.lineTo(spineX[i], spineY[i]);
+      }
+      ctx.stroke();
+
+      ctx.restore();
+
+      // Snout barbels
+      ctx.strokeStyle = 'rgba(220, 210, 195, 0.75)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(spineX[0] + len * 0.03, spineY[0] - len * 0.02);
+      ctx.lineTo(spineX[0] + len * 0.07, spineY[0] - len * 0.06);
+      ctx.moveTo(spineX[0] + len * 0.03, spineY[0] + len * 0.02);
+      ctx.lineTo(spineX[0] + len * 0.07, spineY[0] + len * 0.06);
+      ctx.stroke();
+
+      // Detailed eyes with cornea glints
+      const ex = spineX[1] + len * 0.025;
+      const eyTop = spineY[1] - len * 0.088;
+      const eyBot = spineY[1] + len * 0.088;
+      ctx.fillStyle = '#14171a';
+      ctx.beginPath();
+      ctx.arc(ex, eyTop, 2.0, 0, Math.PI * 2);
+      ctx.arc(ex, eyBot, 2.0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.beginPath();
-      ctx.ellipse(-len * 0.12, len * 0.03, len * 0.1, len * 0.07, -0.3, 0, Math.PI * 2);
+      ctx.arc(ex + 0.6, eyTop - 0.6, 0.7, 0, Math.PI * 2);
+      ctx.arc(ex + 0.6, eyBot - 0.6, 0.7, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
