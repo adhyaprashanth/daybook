@@ -282,7 +282,7 @@ export function WaterBackdrop() {
       const bodyGrad = ctx.createLinearGradient(0, -len * 0.15, 0, len * 0.15);
       bodyGrad.addColorStop(0, koi.bellyShade);
       bodyGrad.addColorStop(0.28, koi.midShade);
-      bodyGrad.addColorStop(0.5, koi.baseColor);
+      bodyGrad.addColorStop(0.5, koi.bodyColor);
       bodyGrad.addColorStop(0.72, koi.midShade);
       bodyGrad.addColorStop(1, koi.bellyShade);
       ctx.fillStyle = bodyGrad;
