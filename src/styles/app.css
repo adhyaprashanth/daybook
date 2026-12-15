@@ -44,7 +44,7 @@ body {
   gap: var(--space-lg);
 }
 
-/* Floating Pill Top Bar (Bellwater Lido style) */
+/* Top Bar (Shizuka serene transparent bar) */
 .topbar {
   position: sticky;
   top: var(--space-md);
@@ -56,10 +56,11 @@ body {
   gap: var(--space-md);
   padding: var(--space-xs) var(--space-md);
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--color-card) 92%, transparent);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--color-rule);
-  box-shadow: var(--shadow-card);
+  background: rgba(18, 38, 34, 0.34);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--color-card);
+  box-shadow: 0 4px 24px rgba(12, 28, 24, 0.18);
 }
 
 .topbar-links {
@@ -73,7 +74,7 @@ body {
   border: 0;
   padding: var(--space-xs) var(--space-sm);
   border-radius: var(--radius-pill);
-  color: var(--color-ink-2);
+  color: rgba(255, 255, 255, 0.88);
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
@@ -82,8 +83,8 @@ body {
 }
 
 .topbar-link:hover {
-  background: var(--color-paper-2);
-  color: var(--color-ink);
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--color-card);
 }
 
 .streak-pill {
