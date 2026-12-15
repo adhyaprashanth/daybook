@@ -20,16 +20,16 @@ export function HomeHero({
 
   return (
     <section className="hero-stage" aria-label="Daybook overview">
-      <div className="hero-lake-center">
+      <div className="hero-copy-card">
         <p className="hero-kicker mono">{formatReadableDate(selectedDate)}</p>
-        <h1 className="hero-headline-serif">
-          Flow through your day, all year.
+        <h1 className="hero-headline">
+          Flow through your day, <mark>all year</mark>.
         </h1>
 
-        <div className="hero-actions-center">
+        <div className="hero-actions">
           <button
             type="button"
-            className="btn-shizuka"
+            className="btn btn--primary"
             onClick={onJumpToLedger}
           >
             <span>Open daily ledger</span>
@@ -37,7 +37,7 @@ export function HomeHero({
           </button>
           <button
             type="button"
-            className="btn-shizuka-ghost"
+            className="btn"
             onClick={onJumpToSleep}
           >
             <Moon size={16} />
