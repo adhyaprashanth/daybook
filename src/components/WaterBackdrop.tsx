@@ -141,8 +141,8 @@ void main() {
     }
   }
 
-  // Cover-fit floor UV
-  vec2 floorUv = (uv - 0.5) * vec2(max(1.0, aspect), max(1.0, 1.0 / aspect)) + 0.5 + wave;
+  // Cover-fit floor UV (zoom in on wide/tall viewports so UV stays inside 0..1)
+  vec2 floorUv = (uv - 0.5) * vec2(min(1.0, aspect), min(1.0, 1.0 / aspect)) + 0.5 + wave;
   vec3 floorCol = texture(uFloor, clamp(floorUv, 0.0, 1.0)).rgb;
 
   // Dual-layer Voronoi caustics
