@@ -115,12 +115,58 @@ body {
 }
 
 @media (max-width: 44rem) {
+  .app-shell {
+    padding-top: var(--space-sm);
+    gap: var(--space-sm);
+  }
   .topbar {
     flex-wrap: wrap;
     border-radius: var(--radius-card);
+    padding: var(--space-xs) var(--space-sm);
+    gap: var(--space-2xs);
+  }
+  .brand {
+    order: 1;
+  }
+  .brand-title {
+    font-size: var(--text-lg);
+  }
+  .topbar-actions {
+    order: 2;
+    margin-left: auto;
+    gap: 6px;
+  }
+  .topbar-actions .streak-pill {
+    min-height: 30px;
+    padding: 2px 8px;
+    font-size: var(--text-xs);
+  }
+  .topbar-actions .btn--sm {
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: var(--text-xs);
   }
   .topbar-links {
-    flex-wrap: wrap;
+    order: 3;
+    flex-basis: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-top: 1px solid var(--color-rule);
+    padding-top: var(--space-2xs);
+  }
+  .topbar-links::-webkit-scrollbar {
+    display: none;
+  }
+  .hero-stage {
+    min-height: calc(100dvh - 156px);
+    padding: var(--space-md) 0 var(--space-2xl);
+  }
+  .hero-scroll-cue {
+    bottom: var(--space-xs);
+  }
+  .pond-orb-hint {
+    top: calc(25dvh - 44px);
   }
 }
 

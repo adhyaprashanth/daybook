@@ -16,10 +16,10 @@ export function HomeHero({
   onJumpToLedger,
   onTogglePondTheme,
 }: HomeHeroProps) {
-  const orbHint =
+  const orbAriaLabel =
     pondTheme === 'day'
-      ? 'Tap sun for night'
-      : 'Tap moon for day';
+      ? 'Tap sun reflection for night mode'
+      : 'Tap moon reflection for day mode';
 
   return (
     <section className="hero-stage" aria-label="Tracker overview">
@@ -27,9 +27,10 @@ export function HomeHero({
         type="button"
         className="pond-orb-hint"
         onClick={onTogglePondTheme}
-        title={orbHint}
+        title={orbAriaLabel}
+        aria-label={orbAriaLabel}
       >
-        {orbHint}
+        tap
       </button>
 
       <div className="hero-lake-center">

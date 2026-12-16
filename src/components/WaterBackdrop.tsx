@@ -134,22 +134,24 @@ float rippleHeight(vec2 uv, float aspect) {
   h += sin(d1 * 18.0 - uTime * 1.15) * 0.0024;
   h += sin(d2 * 13.0 + uTime * 0.92) * 0.0018;
 
-  // Flowing V-wake / trailing LINE ripples along cursor movement path (never circles!)
+  // Detached propagating LINE ripples triggered after moving a distance (never drags circles!)
   for (int i = 0; i < 8; i++) {
     vec4 tn = uTrail[i];
-    if (tn.w > 0.0 && tn.z < 1.35) {
+    if (tn.w > 0.0 && tn.z < 1.8) {
       vec2 dir = uTrailDir[i];
       vec2 perp = vec2(-dir.y, dir.x);
-      vec2 rel = (uv - tn.xy) * vec2(aspect, 1.0);
+      // Wave front glides outward along the swipe direction
+      vec2 frontPos = tn.xy + dir * (tn.z * 0.085);
+      vec2 rel = (uv - frontPos) * vec2(aspect, 1.0);
       float along = dot(rel, dir);
       float across = dot(rel, perp);
-      float life = max(0.0, 1.0 - tn.z / 1.35);
-      float spread = 0.012 + tn.z * 0.075;
-      if (abs(along) < 0.055 && abs(across) < spread + 0.06) {
-        float alongEnv = exp(-along * along * 900.0);
-        float ridgeEnv = exp(-pow(abs(across) - spread * 0.55, 2.0) * 1600.0);
-        float wave = sin((abs(across) - spread * 0.55) * 95.0);
-        h += wave * alongEnv * ridgeEnv * life * tn.w * 0.015;
+      float life = max(0.0, 1.0 - tn.z / 1.8);
+      float halfLen = 0.11 + tn.z * 0.06;
+      if (abs(along) < 0.065 && abs(across) < halfLen) {
+        float crestEnv = exp(-along * along * 950.0);
+        float lenFade = exp(-(across * across) / max(0.002, halfLen * halfLen * 0.45));
+        float wave = sin(along * 115.0 - tn.z * 3.5);
+        h += wave * crestEnv * lenFade * life * tn.w * 0.014;
       }
     }
   }
@@ -526,7 +528,7 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
       const ripples: Ripple[] = [];
       const trail: TrailNode[] = [];
       const padOffsets: PadOffset[] = LILY_PLACEMENTS.map(() => ({ ox: 0, oy: 0, vx: 0, vy: 0 }));
-      const wake = { x: 0.5, y: 0.5, vx: 0, vy: 0, lastTrailX: 0.5, lastTrailY: 0.5 };
+      const wake = { x: 0.5, y: 0.5, vx: 0, vy: 0, lastTrailX: 0.5, lastTrailY: 0.5, lastTrailAt: 0 };
       let lotusTaps = 0;
 
       const themeToInt = (t: PondTheme) => (t === 'day' ? 1 : t === 'rose' ? 2 : 0);
@@ -545,21 +547,24 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         wake.x = px;
         wake.y = py;
 
+        const now = performance.now();
         const stepDist = Math.hypot(px - wake.lastTrailX, py - wake.lastTrailY);
-        if (stepDist > 0.018) {
+        // Only spawn a detached straight line-wave after travelling a real distance + brief cooldown
+        if (stepDist > 0.085 && now - wake.lastTrailAt > 280) {
           const tx = px - wake.lastTrailX;
           const ty = py - wake.lastTrailY;
           const len = Math.max(0.0001, Math.hypot(tx, ty));
           trail.push({
             x: px,
             y: py,
-            birth: performance.now() * 0.001,
+            birth: now * 0.001,
             nx: tx / len,
             ny: ty / len,
           });
           if (trail.length > 8) trail.shift();
           wake.lastTrailX = px;
           wake.lastTrailY = py;
+          wake.lastTrailAt = now;
         }
 
         // Gently push nearby floating petals along cursor current
@@ -819,7 +824,7 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           trailArr[i * 4] = tn.x;
           trailArr[i * 4 + 1] = tn.y;
           trailArr[i * 4 + 2] = age;
-          trailArr[i * 4 + 3] = age < 1.35 ? 1.0 : 0.0;
+          trailArr[i * 4 + 3] = age < 1.8 ? 1.0 : 0.0;
           trailDirArr[i * 2] = tn.nx;
           trailDirArr[i * 2 + 1] = tn.ny;
         }
