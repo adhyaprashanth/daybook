@@ -785,11 +785,12 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         };
 
         // Draw deep & mid koi sorted deepest -> shallowest inside the underwater FBO so ripples refract them!
+        const mobileScale = vw < 560 ? 0.62 : 1.0;
         const sortedKoi = [...koiList].sort((a, b) => b.depth - a.depth);
         for (const koi of sortedKoi) {
           if (koi.surfaceHero) continue;
           const sp = textures[koi.spriteKey];
-          const w = koi.length * (1.0 - koi.depth * 0.14);
+          const w = koi.length * mobileScale * (1.0 - koi.depth * 0.14);
           const h = (sp.h / sp.w) * w;
           drawMeshSprite(sp.tex, koi.x * vw, koi.y * vh, w, h, koi.angle + Math.PI, koi.phase, 0.14, koi.depth, true, 0.94);
         }
@@ -851,10 +852,13 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
             p.y = (p.y + p.vy * dt + 1) % 1;
             p.rot += p.vr * dt;
           }
-          drawMeshSprite(petalTex, p.x * vw, p.y * vh, 17 * p.scale, 17 * p.scale, p.rot, 0, 0, 0, true, 0.92);
+          const petalScale = vw < 560 ? 0.72 : 1.0;
+          drawMeshSprite(petalTex, p.x * vw, p.y * vh, 17 * p.scale * petalScale, 17 * p.scale * petalScale, p.rot, 0, 0, 0, true, 0.92);
         }
 
         // ---- PASS 4: Surface Koi weaving over hero letters, FOLLOWED BY Lily Pads & Lotuses ON TOP so NO fish ever goes onto a lily pad ----
+        const fgScale = vw < 560 ? 0.62 : 1.0;
+        const padScale = vw < 560 ? 0.56 : 1.0;
         fgCtx.clearRect(0, 0, fgCanvas.width, fgCanvas.height);
         fgCtx.save();
         fgCtx.scale(dpr, dpr);
@@ -862,7 +866,7 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           if (!koi.surfaceHero) continue;
           const img = htmlSprites[koi.spriteKey];
           if (!img.complete || img.naturalWidth === 0) continue;
-          const targetW = koi.length;
+          const targetW = koi.length * fgScale;
           const targetH = (img.naturalHeight / img.naturalWidth) * targetW;
           const slices = 28;
           const srcSliceW = img.naturalWidth / slices;
@@ -898,7 +902,7 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
 
           const px = pad.x * vw + Math.sin(t * 0.45 + pad.x * 10) * 2.5 + po.ox;
           const py = pad.y * vh + Math.cos(t * 0.38 + pad.y * 10) * 2.0 + po.oy;
-          const w = pad.size;
+          const w = pad.size * padScale;
           const h = (sprite.naturalHeight / sprite.naturalWidth) * w;
 
           fgCtx.save();
