@@ -140,18 +140,18 @@ float rippleHeight(vec2 uv, float aspect) {
     if (tn.w > 0.0 && tn.z < 1.8) {
       vec2 dir = uTrailDir[i];
       vec2 perp = vec2(-dir.y, dir.x);
-      // Wave front glides outward along the swipe direction
-      vec2 frontPos = tn.xy + dir * (tn.z * 0.085);
+      // Wave stretches ALONG the cursor movement direction (dir) with crisp parallel ripple crests across (perp)
+      vec2 frontPos = tn.xy + dir * (tn.z * 0.06);
       vec2 rel = (uv - frontPos) * vec2(aspect, 1.0);
       float along = dot(rel, dir);
       float across = dot(rel, perp);
       float life = max(0.0, 1.0 - tn.z / 1.8);
-      float halfLen = 0.11 + tn.z * 0.06;
-      if (abs(along) < 0.065 && abs(across) < halfLen) {
-        float crestEnv = exp(-along * along * 950.0);
-        float lenFade = exp(-(across * across) / max(0.002, halfLen * halfLen * 0.45));
-        float wave = sin(along * 115.0 - tn.z * 3.5);
-        h += wave * crestEnv * lenFade * life * tn.w * 0.014;
+      float halfLen = 0.13 + tn.z * 0.05;
+      if (abs(across) < 0.065 && abs(along) < halfLen) {
+        float crestEnv = exp(-across * across * 950.0);
+        float lenFade = exp(-(along * along) / max(0.002, halfLen * halfLen * 0.45));
+        float wave = sin(across * 115.0 - tn.z * 3.5);
+        h += wave * crestEnv * lenFade * life * tn.w * 0.015;
       }
     }
   }
