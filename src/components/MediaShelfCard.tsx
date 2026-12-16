@@ -42,7 +42,7 @@ export function MediaShelfCard({
   const visibleItems = items.filter((item) => (filter === 'All' ? true : item.status === filter));
 
   return (
-    <section className="sheet-card col-12" aria-labelledby="media-heading">
+    <section id="media-card" className="sheet-card col-12" aria-labelledby="media-heading">
       <div className="sheet-header">
         <div className="sheet-title-group">
           <span className="sheet-icon" aria-hidden="true">

@@ -34,7 +34,7 @@ export function LearningCard({
     .sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date)));
 
   return (
-    <section className="sheet-card col-7" aria-labelledby="learning-heading">
+    <section id="learning-card" className="sheet-card col-7" aria-labelledby="learning-heading">
       <div className="sheet-header">
         <div className="sheet-title-group">
           <span className="sheet-icon" aria-hidden="true">

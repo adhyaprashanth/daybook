@@ -56,7 +56,7 @@ export function TasksCard({
   };
 
   return (
-    <section className="sheet-card col-5" aria-labelledby="tasks-heading">
+    <section id="tasks-card" className="sheet-card col-5" aria-labelledby="tasks-heading">
       <div className="sheet-header">
         <div className="sheet-title-group">
           <span className="sheet-icon" aria-hidden="true">

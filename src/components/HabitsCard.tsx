@@ -54,7 +54,7 @@ export function HabitsCard({
   };
 
   return (
-    <section className="sheet-card col-6" aria-labelledby="habits-heading">
+    <section id="habits-card" className="sheet-card col-6" aria-labelledby="habits-heading">
       <div className="sheet-header">
         <div className="sheet-title-group">
           <span className="sheet-icon" aria-hidden="true">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Flame, Settings } from 'lucide-react';
+import { Flame, Moon, Settings, Sun } from 'lucide-react';
 import type {
   DateKey,
   DaybookStore,
@@ -22,7 +22,7 @@ import { ExpensesCard } from './components/ExpensesCard';
 import { SleepCard } from './components/SleepCard';
 import { MediaShelfCard } from './components/MediaShelfCard';
 import { HomeHero } from './components/HomeHero';
-import { WaterBackdrop } from './components/WaterBackdrop';
+import { WaterBackdrop, type PondTheme } from './components/WaterBackdrop';
 import { SettingsModal } from './components/SettingsModal';
 
 function makeId(prefix: string): string {
@@ -33,6 +33,7 @@ export default function App() {
   const [store, setStore] = useState<DaybookStore>(() => loadStore());
   const [selectedDate, setSelectedDate] = useState<DateKey>(() => getTodayKey());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pondTheme, setPondTheme] = useState<PondTheme>('night');
 
   useEffect(() => {
     saveStore(store);
@@ -288,8 +289,12 @@ export default function App() {
 
   return (
     <>
-      <WaterBackdrop />
-      <div className="app-shell">
+      <WaterBackdrop
+        theme={pondTheme}
+        onToggleTheme={() => setPondTheme((t) => (t === 'night' ? 'day' : 'night'))}
+        onRoseSecret={() => setPondTheme('rose')}
+      />
+      <div className={`app-shell ${pondTheme === 'day' ? 'app-shell--day' : ''}`}>
         <header className="topbar">
           <div className="brand">
             <span className="brand-title">Tracker</span>
@@ -299,12 +304,39 @@ export default function App() {
             <button type="button" className="topbar-link" onClick={() => scrollToId('ledger')}>
               Ledger
             </button>
+            <button type="button" className="topbar-link" onClick={() => scrollToId('habits-card')}>
+              Habits
+            </button>
+            <button type="button" className="topbar-link" onClick={() => scrollToId('workout-card')}>
+              Workout
+            </button>
+            <button type="button" className="topbar-link" onClick={() => scrollToId('tasks-card')}>
+              Tasks
+            </button>
+            <button type="button" className="topbar-link" onClick={() => scrollToId('learning-card')}>
+              Learning
+            </button>
+            <button type="button" className="topbar-link" onClick={() => scrollToId('expenses-card')}>
+              Expenses
+            </button>
             <button type="button" className="topbar-link" onClick={() => scrollToId('sleep-card')}>
               Sleep
+            </button>
+            <button type="button" className="topbar-link" onClick={() => scrollToId('media-card')}>
+              Media
             </button>
           </nav>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="topbar-link"
+              onClick={() => setPondTheme((t) => (t === 'night' ? 'day' : 'night'))}
+              title={pondTheme === 'night' ? 'Switch to day pond' : 'Switch to night pond'}
+              aria-label="Toggle day or night pond"
+            >
+              {pondTheme === 'night' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
             <button
               type="button"
               className="streak-pill"
