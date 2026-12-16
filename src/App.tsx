@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { Flame, Settings } from 'lucide-react';
 import type {
   DateKey,
@@ -12,6 +13,13 @@ import type {
 import { getTodayKey } from './lib/dates';
 import { createSampleStore } from './lib/seed';
 import { computeStreaks, getDayRecord, loadStore, saveStore } from './lib/storage';
+import {
+  fetchCloudStore,
+  isStoreEmpty,
+  supabase,
+  upsertCloudStore,
+  type CloudSyncState,
+} from './lib/supabase';
 import { DateNavBar } from './components/DateNavBar';
 import { AnalyticsRow } from './components/AnalyticsRow';
 import { HabitsCard } from './components/HabitsCard';
@@ -35,9 +43,126 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pondTheme, setPondTheme] = useState<PondTheme>('night');
 
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudState, setCloudState] = useState<CloudSyncState>('local-only');
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const skipNextCloudPush = useRef(false);
+  const storeRef = useRef(store);
+  storeRef.current = store;
+
   useEffect(() => {
     saveStore(store);
   }, [store]);
+
+  const hydrateFromCloud = useCallback(async (user: User) => {
+    setCloudState('syncing');
+    setCloudError(null);
+    const res = await fetchCloudStore(user);
+    if (res.schemaMissing) {
+      setCloudState('schema-missing');
+      setCloudError(res.error ?? null);
+      return;
+    }
+    if (res.error) {
+      setCloudState('error');
+      setCloudError(res.error);
+      return;
+    }
+
+    const local = storeRef.current;
+    if (res.store) {
+      // Adopt cloud data if local is empty or cloud is newer
+      if (isStoreEmpty(local) || res.store.updatedAt > local.updatedAt) {
+        skipNextCloudPush.current = true;
+        setStore(res.store);
+        saveStore(res.store);
+      } else if (!isStoreEmpty(local) && local.updatedAt > res.store.updatedAt) {
+        await upsertCloudStore(user, local);
+      }
+      setCloudState('synced');
+    } else if (!isStoreEmpty(local)) {
+      const up = await upsertCloudStore(user, local);
+      setCloudState(up.ok ? 'synced' : up.schemaMissing ? 'schema-missing' : 'error');
+      setCloudError(up.error ?? null);
+    } else {
+      setCloudState('synced');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const u = data.session?.user ?? null;
+      setCloudUser(u);
+      if (u) {
+        hydrateFromCloud(u);
+      }
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      const u = session?.user ?? null;
+      setCloudUser(u);
+      if (u) {
+        hydrateFromCloud(u);
+      } else {
+        setCloudState('local-only');
+        setCloudError(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [hydrateFromCloud]);
+
+  // Debounced automatic cloud sync whenever store updates while signed in
+  useEffect(() => {
+    if (!cloudUser) return;
+    if (skipNextCloudPush.current) {
+      skipNextCloudPush.current = false;
+      return;
+    }
+    setCloudState('syncing');
+    const timer = window.setTimeout(async () => {
+      const res = await upsertCloudStore(cloudUser, store);
+      if (res.ok) {
+        setCloudState('synced');
+        setCloudError(null);
+      } else {
+        setCloudState(res.schemaMissing ? 'schema-missing' : 'error');
+        setCloudError(res.error ?? 'Cloud sync failed.');
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [store, cloudUser]);
+
+  const handleSyncNow = async () => {
+    if (!cloudUser) return;
+    setCloudState('syncing');
+    const res = await upsertCloudStore(cloudUser, store);
+    setCloudState(res.ok ? 'synced' : res.schemaMissing ? 'schema-missing' : 'error');
+    setCloudError(res.error ?? null);
+  };
+
+  const handlePullCloud = async () => {
+    if (!cloudUser) return;
+    setCloudState('syncing');
+    const res = await fetchCloudStore(cloudUser);
+    if (res.store) {
+      skipNextCloudPush.current = true;
+      setStore(res.store);
+      saveStore(res.store);
+      setCloudState('synced');
+      setCloudError(null);
+    } else {
+      setCloudState(res.schemaMissing ? 'schema-missing' : res.error ? 'error' : 'synced');
+      setCloudError(res.error ?? null);
+    }
+  };
 
   const currentDay = getDayRecord(store, selectedDate);
   const streaks = computeStreaks(store);
@@ -423,6 +548,11 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           store={store}
+          cloudUser={cloudUser}
+          cloudState={cloudState}
+          cloudError={cloudError}
+          onSyncNow={handleSyncNow}
+          onPullCloud={handlePullCloud}
           onClose={() => setSettingsOpen(false)}
           onImportStore={(next) => setStore(next)}
           onResetSample={() => setStore(createSampleStore())}
