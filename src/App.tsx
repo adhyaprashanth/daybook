@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Flame, Moon, Settings, Sun } from 'lucide-react';
+import { Flame, Settings } from 'lucide-react';
 import type {
   DateKey,
   DaybookStore,
@@ -330,15 +330,6 @@ export default function App() {
           <div className="topbar-actions">
             <button
               type="button"
-              className="topbar-link"
-              onClick={() => setPondTheme((t) => (t === 'night' ? 'day' : 'night'))}
-              title={pondTheme === 'night' ? 'Switch to day pond' : 'Switch to night pond'}
-              aria-label="Toggle day or night pond"
-            >
-              {pondTheme === 'night' ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
-            <button
-              type="button"
               className="streak-pill"
               onClick={() => scrollToId('ledger')}
               title="Daily check-in streak"
@@ -350,18 +341,19 @@ export default function App() {
               type="button"
               className="btn btn--primary btn--sm"
               onClick={() => setSettingsOpen(true)}
+              title="Settings & JSON Backup"
             >
               <Settings size={15} />
-              <span>Settings & Backup</span>
+              <span>Settings</span>
             </button>
           </div>
         </header>
 
       <HomeHero
-        currentDay={currentDay}
         selectedDate={selectedDate}
+        pondTheme={pondTheme}
         onJumpToLedger={() => scrollToId('ledger')}
-        onJumpToSleep={() => scrollToId('sleep-card')}
+        onTogglePondTheme={() => setPondTheme((t) => (t === 'night' ? 'day' : 'night'))}
       />
 
       <div id="ledger">

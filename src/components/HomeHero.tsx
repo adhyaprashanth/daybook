@@ -1,50 +1,53 @@
-import { ArrowDown, Moon } from 'lucide-react';
-import type { DateKey, DayRecord } from '../types/daybook';
+import { ArrowDown } from 'lucide-react';
+import type { DateKey } from '../types/daybook';
 import { formatReadableDate } from '../lib/dates';
-import { computeSleepDuration } from './SleepCard';
+import type { PondTheme } from './WaterBackdrop';
 
 interface HomeHeroProps {
-  currentDay: DayRecord;
   selectedDate: DateKey;
+  pondTheme: PondTheme;
   onJumpToLedger: () => void;
-  onJumpToSleep: () => void;
+  onTogglePondTheme: () => void;
 }
 
 export function HomeHero({
-  currentDay,
   selectedDate,
+  pondTheme,
   onJumpToLedger,
-  onJumpToSleep,
+  onTogglePondTheme,
 }: HomeHeroProps) {
-  const sleepDuration = computeSleepDuration(currentDay.sleep.bedtime, currentDay.sleep.wakeTime);
+  const orbHint =
+    pondTheme === 'day'
+      ? 'Tap sun for night'
+      : 'Tap moon for day';
 
   return (
-    <section className="hero-stage" aria-label="Daybook overview">
+    <section className="hero-stage" aria-label="Tracker overview">
+      <button
+        type="button"
+        className="pond-orb-hint"
+        onClick={onTogglePondTheme}
+        title={orbHint}
+      >
+        {orbHint}
+      </button>
+
       <div className="hero-lake-center">
         <p className="hero-kicker mono">{formatReadableDate(selectedDate)}</p>
         <h1 className="hero-headline-serif">
           Flow through your day, all year.
         </h1>
-
-        <div className="hero-actions-center">
-          <button
-            type="button"
-            className="btn-shizuka"
-            onClick={onJumpToLedger}
-          >
-            <span>Open daily ledger</span>
-            <ArrowDown size={16} />
-          </button>
-          <button
-            type="button"
-            className="btn-shizuka-ghost"
-            onClick={onJumpToSleep}
-          >
-            <Moon size={16} />
-            <span>Log sleep ({sleepDuration.label})</span>
-          </button>
-        </div>
       </div>
+
+      <button
+        type="button"
+        className="hero-scroll-cue"
+        onClick={onJumpToLedger}
+        aria-label="Scroll to daily ledger"
+      >
+        <span className="hero-scroll-label">SCROLL</span>
+        <ArrowDown size={20} strokeWidth={1.75} aria-hidden="true" />
+      </button>
     </section>
   );
 }
