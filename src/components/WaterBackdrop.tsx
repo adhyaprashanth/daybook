@@ -41,6 +41,8 @@ interface FoodPellet {
   radius: number;
   born: number;
   seed: number;
+  eatProgress: number; // 0 = intact, 1 = completely nibbled away
+  nibbledAt: number;
   eaten: boolean;
 }
 
@@ -359,30 +361,30 @@ void main() {
   float slope = length(simGrad);
 
   // Refract underwater FBO (pond floor + caustics + koi)
-  vec2 refractedUv = clamp(vUv + grad * 0.030, 0.0, 1.0);
+  vec2 refractedUv = clamp(vUv + grad * 0.022, 0.0, 1.0);
   vec3 col = texture(uScene, refractedUv).rgb;
 
-  // Crisp liquid-glass normals for silky specular ripple crests (matching Screen_Recording 00:08-00:18)
-  vec3 N = normalize(vec3(-grad.x * 4.8, -grad.y * 4.8, 1.0));
+  // Razor-fine silky liquid-glass normals for thinner ripple threads (matching Video_Project.mp4)
+  vec3 N = normalize(vec3(-grad.x * 4.4, -grad.y * 4.4, 1.0));
   vec3 V = vec3(0.0, 0.0, 1.0);
   vec3 L1 = normalize(vec3(0.45, 0.58, 0.68));
   vec3 H1 = normalize(L1 + V);
   vec3 L2 = normalize(vec3(-0.55, -0.35, 0.76));
   vec3 H2 = normalize(L2 + V);
 
-  float specSharp = pow(max(0.0, dot(N, H1)), 110.0);
-  float specFill = pow(max(0.0, dot(N, H2)), 44.0);
-  float rimSheen = pow(max(0.0, 1.0 - N.z), 1.6);
+  float specSharp = pow(max(0.0, dot(N, H1)), 220.0);
+  float specFill = pow(max(0.0, dot(N, H2)), 95.0);
+  float rimSheen = pow(max(0.0, 1.0 - N.z), 2.3);
 
-  float crestMask = clamp(slope * 20.0 + length(ambGrad) * 2.2, 0.0, 1.0);
+  float crestMask = clamp(slope * 24.0 + length(ambGrad) * 1.8, 0.0, 1.0);
   if (uTheme == 1) {
-    // Sunlit warm-white glassy water glints
-    col += vec3(1.0, 1.0, 0.96) * (specSharp * 0.70 + specFill * 0.26) * crestMask;
-    col -= vec3(0.08, 0.11, 0.10) * clamp(-dot(simGrad, vec2(0.45, 0.58)) * 2.6, 0.0, 0.30);
+    // Thin sunlit warm-white glassy ripple threads
+    col += vec3(1.0, 1.0, 0.96) * (specSharp * 0.78 + specFill * 0.22) * crestMask;
+    col -= vec3(0.06, 0.09, 0.08) * clamp(-dot(simGrad, vec2(0.45, 0.58)) * 2.2, 0.0, 0.22);
   } else {
-    // Dramatic silver-pearl moonlit ripple crests against dark troughs
-    col += vec3(0.86, 0.96, 0.95) * (specSharp * 0.88 + specFill * 0.32 + rimSheen * 0.28) * crestMask;
-    col *= 1.0 - clamp(-dot(simGrad, vec2(0.45, 0.58)) * 3.0, 0.0, 0.38);
+    // Thin silver-pearl moonlit ripple threads against dark troughs
+    col += vec3(0.88, 0.97, 0.96) * (specSharp * 0.95 + specFill * 0.26 + rimSheen * 0.20) * crestMask;
+    col *= 1.0 - clamp(-dot(simGrad, vec2(0.45, 0.58)) * 2.6, 0.0, 0.30);
   }
 
   // Subtle Moon / Sun reflection warped dynamically by real wave normals
@@ -722,9 +724,9 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
       let vh = window.innerHeight;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-      // Ping-pong 2D wave simulation targets
-      let simW = 256;
-      let simH = 160;
+      // Ping-pong 2D wave simulation targets (384px for finer, thinner silk ripples)
+      let simW = 384;
+      let simH = 240;
       let useFloat = hasFloatExt;
       let waveA: { fbo: WebGLFramebuffer; tex: WebGLTexture } | null = null;
       let waveB: { fbo: WebGLFramebuffer; tex: WebGLTexture } | null = null;
@@ -741,11 +743,11 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
         }
         const aspect = vw / Math.max(1, vh);
         if (aspect >= 1) {
-          simW = 256;
-          simH = Math.max(96, Math.round(256 / aspect));
+          simW = 384;
+          simH = Math.max(144, Math.round(384 / aspect));
         } else {
-          simH = 256;
-          simW = Math.max(96, Math.round(256 * aspect));
+          simH = 384;
+          simW = Math.max(144, Math.round(384 * aspect));
         }
         waveA = createWaveTarget(gl, simW, simH, useFloat);
         waveB = createWaveTarget(gl, simW, simH, useFloat);
@@ -827,8 +829,11 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
         segStr: 0,
       };
 
-      const pendingDrop = { active: false, x: 0.5, y: 0.5, strength: -0.68, radius: 0.016 };
+      const pendingDrop = { active: false, x: 0.5, y: 0.5, strength: -0.78, radius: 0.0085 };
       const pellets: FoodPellet[] = [];
+      const koiNoticeAt = new Map<KoiInstance, number>();
+      const koiPauseUntil = new Map<KoiInstance, number>();
+      let lastFedAt = 0;
       let lotusTaps = 0;
       let lastTapAt = 0;
       let lastTapX = 0;
@@ -839,18 +844,25 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
 
       const spawnFood = (cx: number, cy: number) => {
         const nowSec = performance.now() * 0.001;
+        lastFedAt = nowSec;
+        // Stagger notice delays so koi discover the food leisurely & naturally (not all at once!)
+        koiList.forEach((k, idx) => {
+          koiNoticeAt.set(k, nowSec + 0.35 + (idx % 3) * 0.38 + Math.random() * 0.25);
+        });
         const count = 7;
         for (let i = 0; i < count; i++) {
           const ang = (i / count) * Math.PI * 2 + Math.random() * 0.6;
-          const dist = (0.008 + Math.random() * 0.028);
+          const dist = 0.008 + Math.random() * 0.028;
           pellets.push({
             x: Math.min(0.95, Math.max(0.05, cx + Math.cos(ang) * dist)),
             y: Math.min(0.94, Math.max(0.08, cy + Math.sin(ang) * dist)),
-            vx: Math.cos(ang) * (0.004 + Math.random() * 0.004),
-            vy: Math.sin(ang) * (0.004 + Math.random() * 0.004),
-            radius: 3.2 + Math.random() * 1.9,
+            vx: Math.cos(ang) * (0.003 + Math.random() * 0.003),
+            vy: Math.sin(ang) * (0.003 + Math.random() * 0.003),
+            radius: 3.1 + Math.random() * 1.7,
             born: nowSec,
             seed: Math.random() * 10,
+            eatProgress: 0,
+            nibbledAt: -10,
             eaten: false,
           });
         }
@@ -861,8 +873,8 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
         pendingDrop.active = true;
         pendingDrop.x = cx;
         pendingDrop.y = cy;
-        pendingDrop.strength = -0.62;
-        pendingDrop.radius = 0.017;
+        pendingDrop.strength = -0.68;
+        pendingDrop.radius = 0.009;
         feedRef.current();
       };
 
@@ -1022,12 +1034,12 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
           }
         }
 
-        // Crisp water drop impulse for taps/clicks -> multi-ring glossy expanding wave!
+        // Crisp pinpoint water drop impulse for taps/clicks -> thin multi-ring glassy ripples!
         pendingDrop.active = true;
         pendingDrop.x = px;
         pendingDrop.y = py;
-        pendingDrop.strength = -0.68;
-        pendingDrop.radius = 0.016;
+        pendingDrop.strength = -0.78;
+        pendingDrop.radius = 0.0085;
       };
 
       const onPointerLeave = () => {
@@ -1161,8 +1173,10 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
         if (!reducedMotion) {
           for (const koi of koiList) {
             let speedMult = 1.0;
-            if (attractedSet.has(koi) && pellets.length > 0) {
-              // Steer gently toward nearest floating pellet
+            const noticed = nowSec >= (koiNoticeAt.get(koi) ?? lastFedAt);
+            const paused = nowSec < (koiPauseUntil.get(koi) ?? 0);
+            if (attractedSet.has(koi) && pellets.length > 0 && noticed) {
+              // Steer leisurely toward nearest floating pellet with graceful curving turns
               let nearest: FoodPellet | null = null;
               let bestDist = Infinity;
               for (const fp of pellets) {
@@ -1174,23 +1188,41 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
                 }
               }
               if (nearest) {
-                const desired = Math.atan2(nearest.y - koi.y, nearest.x - koi.x);
-                const diff = ((desired - koi.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-                const maxTurn = 2.0 * dt;
-                koi.angle += Math.max(-maxTurn, Math.min(maxTurn, diff));
-                speedMult = 1.95;
+                if (paused) {
+                  // Gentle coasting pause right after nibbling a pellet
+                  koi.angle += koi.curve * 0.6 * dt;
+                  speedMult = 0.58;
+                } else {
+                  const desired = Math.atan2(nearest.y - koi.y, nearest.x - koi.x);
+                  const diff = ((desired - koi.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+                  const maxTurn = 0.88 * dt;
+                  koi.angle += Math.max(-maxTurn, Math.min(maxTurn, diff));
 
-                // Snout check for nibbling pellet
-                const snoutX = koi.x + Math.cos(koi.angle) * (koi.length * 0.24 / Math.max(1, vw));
-                const snoutY = koi.y + Math.sin(koi.angle) * (koi.length * 0.24 / Math.max(1, vh));
-                if (Math.hypot(nearest.x - snoutX, nearest.y - snoutY) < 0.032) {
-                  nearest.eaten = true;
-                  if (!pendingDrop.active) {
-                    pendingDrop.active = true;
-                    pendingDrop.x = nearest.x;
-                    pendingDrop.y = nearest.y;
-                    pendingDrop.strength = -0.34;
-                    pendingDrop.radius = 0.014;
+                  // Slow smoothly as snout approaches pellet to inspect & nibble gently
+                  const snoutX = koi.x + Math.cos(koi.angle) * ((koi.length * 0.24) / Math.max(1, vw));
+                  const snoutY = koi.y + Math.sin(koi.angle) * ((koi.length * 0.24) / Math.max(1, vh));
+                  const snoutDist = Math.hypot(nearest.x - snoutX, nearest.y - snoutY);
+
+                  if (snoutDist < 0.030) {
+                    // Gradual nibbling: pellet shrinks slowly over ~0.65s instead of vanishing instantly
+                    speedMult = 0.42;
+                    nearest.eatProgress = Math.min(1, nearest.eatProgress + dt * 1.55);
+                    if (nowSec - nearest.nibbledAt > 0.35 && !pendingDrop.active) {
+                      nearest.nibbledAt = nowSec;
+                      pendingDrop.active = true;
+                      pendingDrop.x = nearest.x;
+                      pendingDrop.y = nearest.y;
+                      pendingDrop.strength = -0.28;
+                      pendingDrop.radius = 0.008;
+                    }
+                    if (nearest.eatProgress >= 1) {
+                      nearest.eaten = true;
+                      koiPauseUntil.set(koi, nowSec + 0.72);
+                    }
+                  } else if (snoutDist < 0.075) {
+                    speedMult = 0.72;
+                  } else {
+                    speedMult = 1.24;
                   }
                 }
               }
@@ -1229,14 +1261,14 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
             gl.uniform2f(uWvTexel, 1 / simW, 1 / simH);
             gl.uniform1f(uWvAspect, aspect);
             gl.uniform1i(uWvUseFloat, useFloat ? 1 : 0);
-            gl.uniform1f(uWvDamp, 0.988);
+            gl.uniform1f(uWvDamp, 0.990);
 
-            // Inject continuous cursor wake segment in bottom-up UV
+            // Inject continuous fine cursor wake segment in bottom-up UV
             if (wake.pendingSeg && steps === 1) {
               gl.uniform2f(uWvSegA, wake.segAX, 1.0 - wake.segAY);
               gl.uniform2f(uWvSegB, wake.segBX, 1.0 - wake.segBY);
               gl.uniform1f(uWvSegStr, wake.segStr);
-              gl.uniform1f(uWvSegRad, 0.022);
+              gl.uniform1f(uWvSegRad, 0.010);
               wake.pendingSeg = false;
             } else {
               gl.uniform1f(uWvSegStr, 0.0);
@@ -1428,13 +1460,13 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }:
           fgCtx.restore();
         }
 
-        // Floating fish food pellets bobbing gently on water surface (below lily pads!)
+        // Floating fish food pellets bobbing gently on water surface (shrink smoothly as nibbled!)
         for (const fp of pellets) {
           const age = Math.max(0, nowSec - fp.born);
-          const fadeOut = age > 23 ? Math.max(0, 1 - (age - 23) / 5) : 1;
+          const fadeOut = (age > 23 ? Math.max(0, 1 - (age - 23) / 5) : 1) * (1 - fp.eatProgress * 0.65);
           const px = fp.x * vw;
           const py = fp.y * vh;
-          const r = fp.radius * fgScale;
+          const r = fp.radius * fgScale * Math.max(0.25, 1 - fp.eatProgress * 0.72);
           fgCtx.save();
           fgCtx.globalAlpha = fadeOut;
           // Soft meniscus ring right after pellet splashes in
