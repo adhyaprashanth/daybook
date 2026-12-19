@@ -108,6 +108,10 @@ export function getDayActivityScore(store: DaybookStore, date: DateKey): {
       points += 1;
       summary.push(`Sleep (${day.sleep.quality})`);
     }
+    if (day.fedKoi) {
+      points += 1;
+      summary.push('Fed koi');
+    }
   }
 
   if (hasLearning) {

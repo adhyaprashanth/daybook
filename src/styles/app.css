@@ -276,10 +276,14 @@ body {
   color: var(--color-ink);
 }
 
-.app-shell--day .hero-kicker,
+.app-shell--day .hero-kicker {
+  color: rgba(26, 62, 58, 0.72);
+  text-shadow: 0 0 12px rgba(235, 248, 244, 0.65), 0 1px 12px rgba(20, 56, 52, 0.14);
+}
+
 .app-shell--day .hero-headline-serif {
-  color: var(--color-ink);
-  text-shadow: 0 2px 18px rgba(255, 255, 255, 0.72);
+  color: rgba(24, 60, 56, 0.80);
+  text-shadow: 0 0 18px rgba(236, 250, 245, 0.68), 0 2px 18px rgba(20, 56, 52, 0.18);
 }
 
 .app-shell--day .btn-shizuka-ghost {
@@ -361,12 +365,16 @@ body {
   align-items: center;
   justify-content: center;
   padding: var(--space-xl) 0 var(--space-2xl);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .pond-orb-hint {
   position: absolute;
   left: 80%;
-  top: calc(24dvh - 48px);
+  top: calc(23dvh - 48px);
   transform: translateX(-50%);
   z-index: var(--z-raised);
   background: transparent;
@@ -437,14 +445,26 @@ body {
   gap: var(--space-md);
   max-width: 680px;
   padding: var(--space-lg);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .hero-kicker {
   position: relative;
   z-index: 1;
   font-size: var(--text-sm);
-  color: var(--color-card);
-  text-shadow: 0 1px 10px rgba(15, 36, 32, 0.45);
+  color: rgba(218, 238, 235, 0.74);
+  text-shadow: 0 0 10px rgba(120, 190, 184, 0.22), 0 2px 12px rgba(6, 20, 21, 0.52);
+  filter: blur(0.2px);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -webkit-touch-callout: none;
   animation: heroRise var(--dur-long) var(--ease-snap) forwards;
 }
 
@@ -456,10 +476,23 @@ body {
   font-weight: 400;
   letter-spacing: -0.02em;
   line-height: 1.02;
-  color: var(--color-card);
-  text-shadow: 0 2px 24px rgba(14, 34, 30, 0.42);
+  color: rgba(228, 242, 239, 0.84);
+  text-shadow: 0 0 16px rgba(126, 196, 188, 0.24), 0 4px 24px rgba(6, 20, 21, 0.54);
+  filter: url(#water-submerge) blur(0.28px);
   max-width: 15ch;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -webkit-touch-callout: none;
   animation: heroRise var(--dur-long) var(--ease-snap) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-kicker,
+  .hero-headline-serif {
+    filter: none;
+  }
 }
 
 .hero-actions-center {
@@ -958,20 +991,20 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Progress & Streaks Strip */
+/* Progress & Yearly Activity Strip */
 .analytics-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
   align-items: stretch;
 }
 
 @media (max-width: 68rem) {
   .analytics-row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
   .heatmap-card {
-    grid-column: span 3;
+    grid-column: span 1;
   }
 }
 

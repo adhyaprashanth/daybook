@@ -33,7 +33,40 @@ export function HomeHero({
         tap
       </button>
 
-      <div className="hero-lake-center">
+      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute', pointerEvents: 'none' }}>
+        <defs>
+          <filter id="water-submerge" x="-10%" y="-10%" width="120%" height="120%">
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.014 0.028"
+              numOctaves="2"
+              seed="3"
+              result="noise"
+            >
+              <animate
+                attributeName="baseFrequency"
+                dur="9s"
+                values="0.014 0.028;0.018 0.022;0.014 0.028"
+                repeatCount="indefinite"
+              />
+            </feTurbulence>
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="noise"
+              scale="1.8"
+              xChannelSelector="R"
+              yChannelSelector="G"
+            />
+          </filter>
+        </defs>
+      </svg>
+
+      <div
+        className="hero-lake-center"
+        onCopy={(e) => e.preventDefault()}
+        onDoubleClick={(e) => e.preventDefault()}
+        onMouseDown={(e) => e.preventDefault()}
+      >
         <p className="hero-kicker mono">{formatReadableDate(selectedDate)}</p>
         <h1 className="hero-headline-serif">
           Flow through your day, all year.

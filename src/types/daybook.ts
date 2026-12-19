@@ -86,6 +86,7 @@ export interface DayRecord {
   workout: WorkoutEntry;
   sleep: SleepEntry;
   top3: TaskItem[];
+  fedKoi?: boolean;
 }
 
 export interface DaybookStore {

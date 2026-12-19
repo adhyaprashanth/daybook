@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { DateKey, DaybookStore } from '../types/daybook';
 import { formatReadableDate, getHeatmapGrid, getTodayKey } from '../lib/dates';
-import { computeStreaks, getDayActivityScore } from '../lib/storage';
+import { getDayActivityScore } from '../lib/storage';
 
 interface AnalyticsRowProps {
   store: DaybookStore;
@@ -11,7 +11,6 @@ interface AnalyticsRowProps {
 
 export function AnalyticsRow({ store, selectedDate, onSelectDate }: AnalyticsRowProps) {
   const todayKey = getTodayKey();
-  const streaks = useMemo(() => computeStreaks(store), [store]);
   const { weeks, monthLabels } = useMemo(() => getHeatmapGrid(todayKey, 52), [todayKey]);
 
   const [hoveredDate, setHoveredDate] = useState<DateKey | null>(null);
@@ -19,28 +18,7 @@ export function AnalyticsRow({ store, selectedDate, onSelectDate }: AnalyticsRow
   const inspectedInfo = getDayActivityScore(store, inspectedDate);
 
   return (
-    <section className="analytics-row" aria-label="Progress, streaks, and yearly activity">
-      <div className="stat-tile">
-        <div className="stat-unit">Daily check-in streak</div>
-        <div className="stat-figure">
-          {streaks.checkInStreak} <span className="stat-unit">days</span>
-        </div>
-      </div>
-
-      <div className="stat-tile">
-        <div className="stat-unit">Workout streak</div>
-        <div className="stat-figure">
-          {streaks.workoutStreak} <span className="stat-unit">days</span>
-        </div>
-      </div>
-
-      <div className="stat-tile">
-        <div className="stat-unit">Learning streak</div>
-        <div className="stat-figure">
-          {streaks.learningStreak} <span className="stat-unit">days</span>
-        </div>
-      </div>
-
+    <section className="analytics-row" aria-label="Yearly activity">
       <div className="heatmap-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
           <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>Yearly activity</span>

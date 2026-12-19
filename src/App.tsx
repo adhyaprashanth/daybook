@@ -412,12 +412,28 @@ export default function App() {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const handleFeedKoi = useCallback(() => {
+    const todayKey = getTodayKey();
+    setStore((prev) => {
+      const existing = getDayRecord(prev, todayKey);
+      if (existing.fedKoi) return prev;
+      return {
+        ...prev,
+        days: {
+          ...prev.days,
+          [todayKey]: { ...existing, fedKoi: true },
+        },
+      };
+    });
+  }, []);
+
   return (
     <>
       <WaterBackdrop
         theme={pondTheme}
         onToggleTheme={() => setPondTheme((t) => (t === 'night' ? 'day' : 'night'))}
         onRoseSecret={() => setPondTheme('rose')}
+        onFeedKoi={handleFeedKoi}
       />
       <div className={`app-shell ${pondTheme === 'day' ? 'app-shell--day' : ''}`}>
         <header className="topbar">

@@ -16,21 +16,6 @@ interface KoiInstance {
   surfaceHero: boolean; // true = weaves across hero headline only
 }
 
-interface Ripple {
-  x: number;
-  y: number;
-  birth: number;
-  strength: number;
-}
-
-interface TrailNode {
-  x: number;
-  y: number;
-  birth: number;
-  nx: number;
-  ny: number;
-}
-
 interface LoosePetal {
   x: number;
   y: number;
@@ -48,6 +33,17 @@ interface PadOffset {
   vy: number;
 }
 
+interface FoodPellet {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  born: number;
+  seed: number;
+  eaten: boolean;
+}
+
 const LILY_PLACEMENTS = [
   { x: 0.04, y: 0.20, size: 118, rot: 0.3, type: 'lotus' as const },
   { x: 0.07, y: 0.74, size: 155, rot: -0.5, type: 'lily' as const },
@@ -57,15 +53,123 @@ const LILY_PLACEMENTS = [
   { x: 0.96, y: 0.36, size: 128, rot: 2.3, type: 'lotus' as const },
 ];
 
-const WATER_VS = `#version 300 es
-in vec2 aPos;
+const ORB_X = 0.80;
+const ORB_Y = 0.23;
+
+const QUAD_VS = `#version 300 es
+layout(location = 0) in vec2 aPos;
 out vec2 vUv;
 void main() {
   vUv = aPos * 0.5 + 0.5;
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
-// Renders soft pond floor + water color into the underwater FBO
+// 2D damped wave heightfield PDE (ping-pong simulation)
+// Supports float RGBA16F (fast native linear) and packed 16-bit RGBA8 fallback
+const WAVE_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uPrev;
+uniform vec2 uTexel;
+uniform float uAspect;
+uniform int uUseFloat;
+uniform float uDamping;
+
+// Continuous cursor wake segment (bottom-up UV)
+uniform vec2 uSegA;
+uniform vec2 uSegB;
+uniform float uSegStrength;
+uniform float uSegRadius;
+
+// Crisp tap / click impulse (bottom-up UV)
+uniform vec2 uDropPos;
+uniform float uDropStrength;
+uniform float uDropRadius;
+
+// Subtle surface koi wake (bottom-up UV)
+uniform vec2 uKoiWake[2];
+uniform float uKoiWakeStr;
+
+vec2 decodeState(vec4 c) {
+  if (uUseFloat == 1) {
+    return c.rg;
+  }
+  float hCurr = (c.r + c.g / 255.0 - 0.5) * 2.0;
+  float hPrev = (c.b + c.a / 255.0 - 0.5) * 2.0;
+  return vec2(hCurr, hPrev);
+}
+
+vec4 encodeState(float hCurr, float hPrev) {
+  if (uUseFloat == 1) {
+    return vec4(hCurr, hPrev, 0.0, 1.0);
+  }
+  float uc = clamp(hCurr * 0.5 + 0.5, 0.0, 1.0);
+  float up = clamp(hPrev * 0.5 + 0.5, 0.0, 1.0);
+  float hcHi = floor(uc * 255.0) / 255.0;
+  float hcLo = fract(uc * 255.0);
+  float hpHi = floor(up * 255.0) / 255.0;
+  float hpLo = fract(up * 255.0);
+  return vec4(hcHi, hcLo, hpHi, hpLo);
+}
+
+float distToSegment(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+void main() {
+  vec2 center = decodeState(texture(uPrev, vUv));
+  float hC = center.x;
+  float hPrev = center.y;
+
+  float hL = decodeState(texture(uPrev, vUv - vec2(uTexel.x, 0.0))).x;
+  float hR = decodeState(texture(uPrev, vUv + vec2(uTexel.x, 0.0))).x;
+  float hD = decodeState(texture(uPrev, vUv - vec2(0.0, uTexel.y))).x;
+  float hU = decodeState(texture(uPrev, vUv + vec2(0.0, uTexel.y))).x;
+
+  // Unconditionally stable 2D discrete wave equation (alpha = 0.38 < 0.5)
+  float laplacian = (hL + hR + hD + hU) - 4.0 * hC;
+  float next = (2.0 * hC - hPrev + 0.38 * laplacian) * uDamping;
+
+  vec2 p = vec2(vUv.x * uAspect, vUv.y);
+
+  // Continuous cursor wake trough along pointer segment (zero discrete dots!)
+  if (abs(uSegStrength) > 0.0001) {
+    vec2 a = vec2(uSegA.x * uAspect, uSegA.y);
+    vec2 b = vec2(uSegB.x * uAspect, uSegB.y);
+    float d = distToSegment(p, a, b);
+    next += exp(-(d * d) / (uSegRadius * uSegRadius)) * uSegStrength;
+  }
+
+  // Crisp tap / click splash producing glossy concentric multi-ring waves
+  if (abs(uDropStrength) > 0.0001) {
+    vec2 dp = vec2(uDropPos.x * uAspect, uDropPos.y);
+    float d = length(p - dp);
+    next += exp(-(d * d) / (uDropRadius * uDropRadius)) * uDropStrength;
+  }
+
+  // Ultra-gentle wake trailing surface koi
+  if (abs(uKoiWakeStr) > 0.0001) {
+    for (int i = 0; i < 2; i++) {
+      vec2 kp = vec2(uKoiWake[i].x * uAspect, uKoiWake[i].y);
+      float d = length(p - kp);
+      next += exp(-(d * d) / (0.017 * 0.017)) * uKoiWakeStr;
+    }
+  }
+
+  // Softly absorb wave energy near borders to prevent harsh edge reflections
+  float edge = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
+  next *= smoothstep(0.0, 0.045, edge);
+  next = clamp(next, -0.95, 0.95);
+
+  fragColor = encodeState(next, hC);
+}`;
+
+// Underwater FBO: softly blurred pond floor pebbles + procedural Voronoi sunlight caustics + sunbeams + theme wipe
 const FLOOR_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -73,159 +177,243 @@ out vec4 fragColor;
 
 uniform sampler2D uFloor;
 uniform vec2 uRes;
+uniform float uTime;
 uniform int uTheme;      // 0=night, 1=day, 2=rose
 uniform int uPrevTheme;
 uniform float uWipe;
 uniform vec2 uWipeOrigin;
 
-vec3 shadeFloor(int theme, vec3 floorCol, vec2 uv) {
-  float distCenter = length((uv - 0.5) * vec2(1.0, uRes.y / uRes.x));
+vec2 hash22(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453);
+}
+
+// Organic cellular Voronoi caustic ridge network
+float causticNet(vec2 p, float t) {
+  vec2 n = floor(p);
+  vec2 f = fract(p);
+  float d1 = 8.0;
+  float d2 = 8.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 o = hash22(n + g);
+      o = 0.5 + 0.42 * sin(t * 0.58 + 6.28318 * o);
+      vec2 r = g + o - f;
+      float d = dot(r, r);
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+  }
+  float edge = sqrt(d2) - sqrt(d1);
+  return smoothstep(0.22, 0.0, edge);
+}
+
+vec3 shadeFloor(int theme, vec3 floorCol, vec2 uv, float aspect, float caustics) {
+  vec2 centered = (uv - 0.5) * vec2(aspect, 1.0);
+  float distCenter = length(centered);
+  vec2 sunVec = (uv - vec2(${ORB_X.toFixed(2)}, ${ORB_Y.toFixed(2)})) * vec2(aspect, 1.0);
+  float sunPool = exp(-dot(sunVec, sunVec) * 2.1);
+
   if (theme == 1) {
-    // Calm milky celadon-jade day pond
-    vec3 base = mix(vec3(0.75, 0.87, 0.82), floorCol * 0.88, 0.25);
-    return mix(base, vec3(0.58, 0.76, 0.71), smoothstep(0.22, 0.88, distCenter));
+    // Luminous sunlit celadon-jade day pond (matching Video_Project.mp4 00:00-00:09)
+    vec3 warmPebble = mix(vec3(0.82, 0.90, 0.84), floorCol * vec3(1.06, 1.08, 1.02), 0.72);
+    vec3 base = mix(vec3(0.75, 0.89, 0.84), warmPebble, 0.44);
+    base = mix(base, vec3(0.55, 0.75, 0.70), smoothstep(0.32, 1.08, distCenter));
+    base += vec3(0.12, 0.13, 0.07) * sunPool;
+
+    // Softly curved ivory-cream sunlight caustics
+    base += vec3(0.98, 1.0, 0.95) * caustics * (0.11 + 0.08 * sunPool);
+
+    // Subtle diagonal volumetric sunbeams streaming softly down-left from the sun
+    float beamAxis = (uv.x * aspect) * 0.74 + uv.y * 0.67;
+    float ray1 = exp(-pow(beamAxis - 0.92, 2.0) * 14.0);
+    float ray2 = exp(-pow(beamAxis - 1.24, 2.0) * 18.0);
+    float rayFade = smoothstep(1.05, 0.05, uv.y) * smoothstep(0.0, 0.95, uv.x + 0.25);
+    base += vec3(1.0, 0.99, 0.92) * (ray1 * 0.07 + ray2 * 0.045) * rayFade;
+    return clamp(base, 0.0, 1.0);
   } else if (theme == 2) {
-    // Rose quartz secret pond
-    vec3 base = mix(vec3(0.24, 0.13, 0.18), floorCol * vec3(0.40, 0.22, 0.30), 0.30);
-    return base * (1.0 - smoothstep(0.28, 0.86, distCenter) * 0.45);
+    // Rose quartz secret twilight pond
+    vec3 base = mix(vec3(0.20, 0.11, 0.15), floorCol * vec3(0.30, 0.16, 0.22), 0.34);
+    base = mix(base, vec3(0.10, 0.05, 0.08), smoothstep(0.30, 1.02, distCenter));
+    base += vec3(0.45, 0.26, 0.34) * sunPool * 0.20;
+    base += vec3(0.95, 0.78, 0.85) * caustics * 0.065;
+    return clamp(base, 0.0, 1.0);
   } else {
-    // Deep serene teal night pond
-    vec3 base = mix(vec3(0.11, 0.24, 0.25), floorCol * vec3(0.22, 0.38, 0.38), 0.28);
-    return base * (1.0 - smoothstep(0.26, 0.88, distCenter) * 0.48);
+    // Deep moody pine-slate night pond (matching Video_Project.mp4 00:11-00:16)
+    vec3 darkPebble = floorCol * vec3(0.14, 0.25, 0.25);
+    vec3 base = mix(vec3(0.062, 0.155, 0.162), darkPebble, 0.38);
+    base = mix(base, vec3(0.028, 0.078, 0.088), smoothstep(0.28, 1.05, distCenter));
+    base += vec3(0.09, 0.18, 0.18) * sunPool * 0.45;
+
+    // Whisper-soft organic moonlit caustic wisps
+    base += vec3(0.58, 0.80, 0.78) * caustics * (0.032 + 0.038 * sunPool);
+    return clamp(base, 0.0, 1.0);
   }
 }
 
 void main() {
   vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
   float aspect = uRes.x / max(1.0, uRes.y);
-  vec2 floorUv = (uv - 0.5) * vec2(min(1.0, aspect), min(1.0, 1.0 / aspect)) + 0.5;
-  vec3 floorCol = texture(uFloor, clamp(floorUv, 0.0, 1.0)).rgb;
 
-  vec3 col = shadeFloor(uTheme, floorCol, uv);
+  // Seamless centered aspect-preserving cover fit (zero rectangular tile seam!)
+  vec2 cover = aspect >= 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
+  vec2 floorUv = clamp((uv - 0.5) * cover + 0.5, 0.0, 1.0);
+  vec3 floorCol = texture(uFloor, floorUv).rgb;
+
+  // Domain-warped cellular caustics so ridges curve fluidly like real water
+  vec2 cBase = uv * vec2(aspect, 1.0);
+  vec2 warp = vec2(
+    sin(cBase.y * 4.2 + uTime * 0.42) * 0.065 + cos(cBase.x * 2.8 - uTime * 0.32) * 0.04,
+    cos(cBase.x * 3.9 - uTime * 0.36) * 0.065 + sin(cBase.y * 2.5 + uTime * 0.28) * 0.04
+  );
+  vec2 cPos = cBase + warp;
+  float c1 = causticNet(cPos * 3.4 + vec2(uTime * 0.042, -uTime * 0.025), uTime * 0.72);
+  float c2 = causticNet(cPos * 5.6 - vec2(uTime * 0.032, uTime * 0.038) + 2.7, uTime * 0.58);
+  float caustics = smoothstep(0.08, 0.92, c1 * 0.65 + c2 * 0.35);
+
+  vec3 col = shadeFloor(uTheme, floorCol, uv, aspect, caustics);
+
+  // Circular ripple transition wipe expanding from click origin with bright crest edge
   if (uWipe < 1.0) {
-    vec3 prevCol = shadeFloor(uPrevTheme, floorCol, uv);
+    vec3 prevCol = shadeFloor(uPrevTheme, floorCol, uv, aspect, caustics);
     float d = length((uv - uWipeOrigin) * vec2(aspect, 1.0));
-    float edge = uWipe * max(aspect, 1.0) * 1.45;
-    float mask = smoothstep(edge - 0.04, edge + 0.04, d);
+    float edge = uWipe * max(aspect, 1.0) * 1.48;
+    float mask = smoothstep(edge - 0.025, edge + 0.025, d);
     col = mix(col, prevCol, mask);
+    float ringGlow = exp(-pow((d - edge) * 34.0, 2.0)) * (1.0 - uWipe * 0.45);
+    col += vec3(0.92, 0.98, 0.97) * ringGlow * 0.38;
   }
+
   fragColor = vec4(col, 1.0);
 }`;
 
-// Composites the underwater FBO with realistic wave-refraction ripples, subtle liquid sheen, and crescent moon reflection
+// Composites the underwater FBO with wave-sim normal refraction, glassy specular glints, and rippled sun/moon
 const SURFACE_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 fragColor;
 
 uniform sampler2D uScene;
+uniform sampler2D uWave;
+uniform vec2 uWaveSize;
 uniform vec2 uRes;
 uniform float uTime;
 uniform int uTheme;
-uniform vec4 uRipples[6]; // xy = uv (top-down), z = age, w = strength
-uniform vec4 uTrail[8];   // xy = uv, z = age, w = packed normal angle (or 0 if inactive)
-uniform vec2 uTrailDir[8];
+uniform int uUseFloat;
 
-float rippleHeight(vec2 uv, float aspect) {
-  float h = 0.0;
-  // Ambient flowing LINE ripples (long gentle diagonal water wave lines, like Vivian's recording)
-  float d1 = uv.x * 0.72 + uv.y * 0.68 + sin(uv.y * 4.2 + uTime * 0.35) * 0.08;
-  float d2 = uv.x * 0.45 - uv.y * 0.88 + cos(uv.x * 3.8 - uTime * 0.28) * 0.07;
-  h += sin(d1 * 18.0 - uTime * 1.15) * 0.0024;
-  h += sin(d2 * 13.0 + uTime * 0.92) * 0.0018;
+float decodeH(vec4 c) {
+  if (uUseFloat == 1) return c.r;
+  return (c.r + c.g / 255.0 - 0.5) * 2.0;
+}
 
-  // Detached propagating LINE ripples triggered after moving a distance (never drags circles!)
-  for (int i = 0; i < 8; i++) {
-    vec4 tn = uTrail[i];
-    if (tn.w > 0.0 && tn.z < 1.8) {
-      vec2 dir = uTrailDir[i];
-      vec2 perp = vec2(-dir.y, dir.x);
-      // Wave stretches ALONG the cursor movement direction (dir) with crisp parallel ripple crests across (perp)
-      vec2 frontPos = tn.xy + dir * (tn.z * 0.06);
-      vec2 rel = (uv - frontPos) * vec2(aspect, 1.0);
-      float along = dot(rel, dir);
-      float across = dot(rel, perp);
-      float life = max(0.0, 1.0 - tn.z / 1.8);
-      float halfLen = 0.13 + tn.z * 0.05;
-      if (abs(across) < 0.065 && abs(along) < halfLen) {
-        float crestEnv = exp(-across * across * 950.0);
-        float lenFade = exp(-(along * along) / max(0.002, halfLen * halfLen * 0.45));
-        float wave = sin(across * 115.0 - tn.z * 3.5);
-        h += wave * crestEnv * lenFade * life * tn.w * 0.015;
-      }
-    }
+float sampleWaveH(vec2 uv) {
+  if (uUseFloat == 1) {
+    return texture(uWave, uv).r;
   }
+  // Manual bilinear filter for packed 16-bit RGBA8 height
+  vec2 p = uv * uWaveSize - 0.5;
+  vec2 f = fract(p);
+  vec2 base = (floor(p) + 0.5) / uWaveSize;
+  vec2 tx = 1.0 / uWaveSize;
+  float h00 = decodeH(texture(uWave, base));
+  float h10 = decodeH(texture(uWave, base + vec2(tx.x, 0.0)));
+  float h01 = decodeH(texture(uWave, base + vec2(0.0, tx.y)));
+  float h11 = decodeH(texture(uWave, base + tx));
+  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
 
-  // Circle ripples ONLY from user taps/clicks
-  for (int i = 0; i < 6; i++) {
-    vec4 r = uRipples[i];
-    if (r.w > 0.0) {
-      vec2 dVec = (uv - r.xy) * vec2(aspect, 1.0);
-      float dist = length(dVec);
-      float front = r.z * 0.24;
-      float trail = dist - front;
-      if (dist < front + 0.05) {
-        float fade = exp(-abs(trail) * 8.5) * max(0.0, 1.0 - r.z * 0.34) * smoothstep(0.0, 0.03, dist);
-        h += sin(trail * 92.0) * fade * r.w * 0.018;
-      }
-    }
-  }
-  return h;
+// Very soft ambient liquid breathing (never straight stripes)
+float ambientSwell(vec2 uv, float t) {
+  float a = sin(uv.x * 7.2 + sin(uv.y * 4.5 + t * 0.35) * 0.9 - t * 0.55);
+  float b = cos(uv.y * 6.4 + cos(uv.x * 4.2 - t * 0.28) * 0.8 + t * 0.48);
+  return (a + b) * 0.0045;
 }
 
 void main() {
   vec2 uvTop = vec2(vUv.x, 1.0 - vUv.y);
   float aspect = uRes.x / max(1.0, uRes.y);
-  float eps = 0.003;
+  vec2 texel = 1.0 / uWaveSize;
 
-  float hC = rippleHeight(uvTop, aspect);
-  float hX = rippleHeight(uvTop + vec2(eps, 0.0), aspect);
-  float hY = rippleHeight(uvTop + vec2(0.0, eps), aspect);
-  vec2 grad = vec2(hX - hC, hY - hC) / eps;
+  float hL = sampleWaveH(vUv - vec2(texel.x, 0.0));
+  float hR = sampleWaveH(vUv + vec2(texel.x, 0.0));
+  float hD = sampleWaveH(vUv - vec2(0.0, texel.y));
+  float hU = sampleWaveH(vUv + vec2(0.0, texel.y));
 
-  // Refract underwater FBO (koi + floor)
-  vec2 refractedUv = clamp(vUv + vec2(grad.x, -grad.y) * 0.036, 0.0, 1.0);
+  // Gradient from the 2D wave PDE simulation (bottom-up UV)
+  vec2 simGrad = vec2(hR - hL, hU - hD);
+
+  // Add subtle gentle breathing gradient so calm water still shimmers softly
+  float eps = 0.012;
+  vec2 ambP = uvTop * vec2(aspect, 1.0);
+  float aC = ambientSwell(ambP, uTime);
+  float aX = ambientSwell(ambP + vec2(eps, 0.0), uTime);
+  float aY = ambientSwell(ambP + vec2(0.0, eps), uTime);
+  vec2 ambGrad = vec2((aX - aC) / eps, -(aY - aC) / eps) * 0.08;
+
+  vec2 grad = simGrad * 3.4 + ambGrad;
+  float slope = length(simGrad);
+
+  // Refract underwater FBO (pond floor + caustics + koi)
+  vec2 refractedUv = clamp(vUv + grad * 0.030, 0.0, 1.0);
   vec3 col = texture(uScene, refractedUv).rgb;
 
-  // Delicate ambient LINE ripples across the surface (matching 00:00-00:08 & 00:13-00:16 of recording)
-  float wCoord1 = (uvTop.x * 0.68 + uvTop.y * 0.72) * 16.0 + sin(uvTop.y * 5.0 + uTime * 0.4) * 1.1;
-  float wCoord2 = (uvTop.x * 0.42 - uvTop.y * 0.90) * 12.0 + cos(uvTop.x * 4.5 - uTime * 0.32) * 0.9;
-  float lineWave1 = pow(max(0.0, sin(wCoord1 - uTime * 1.05)), 12.0);
-  float lineWave2 = pow(max(0.0, sin(wCoord2 + uTime * 0.85)), 14.0);
-  float lineRipples = lineWave1 * 0.075 + lineWave2 * 0.055;
-  col += (uTheme == 1 ? vec3(0.98, 1.0, 0.99) : vec3(0.74, 0.92, 0.88)) * lineRipples;
+  // Crisp liquid-glass normals for silky specular ripple crests (matching Screen_Recording 00:08-00:18)
+  vec3 N = normalize(vec3(-grad.x * 4.8, -grad.y * 4.8, 1.0));
+  vec3 V = vec3(0.0, 0.0, 1.0);
+  vec3 L1 = normalize(vec3(0.45, 0.58, 0.68));
+  vec3 H1 = normalize(L1 + V);
+  vec3 L2 = normalize(vec3(-0.55, -0.35, 0.76));
+  vec3 H2 = normalize(L2 + V);
 
-  // Specular highlights on wave & tap ripple crests
-  vec2 lightDir = normalize(vec2(-0.55, -0.75));
-  float spec = pow(max(0.0, dot(normalize(vec3(-grad * 4.5, 1.0)), normalize(vec3(lightDir, 0.7)))), 36.0);
-  float gradMag = length(grad);
-  col += vec3(0.92, 0.98, 0.97) * spec * clamp(gradMag * 3.0, 0.0, 0.50);
+  float specSharp = pow(max(0.0, dot(N, H1)), 110.0);
+  float specFill = pow(max(0.0, dot(N, H2)), 44.0);
+  float rimSheen = pow(max(0.0, 1.0 - N.z), 1.6);
 
-  // Subtle Moon / Sun reflection in water (soft, translucent, rippled like Vivian's recording)
-  vec2 mUv = (uvTop + vec2(grad.x, grad.y) * 0.022 - vec2(0.80, 0.24)) * vec2(aspect, 1.0);
-  float waveBreak = sin(mUv.y * 165.0 + uTime * 2.4) * 0.0042 + cos(mUv.x * 90.0 - uTime * 1.6) * 0.0015;
-  mUv.x += waveBreak;
-  float rippleSlice = 0.75 + 0.25 * sin(mUv.y * 190.0 + uTime * 2.6);
-
-  if (uTheme != 1) {
-    // Subtle translucent wavy Crescent Moon reflection
-    float outerM = smoothstep(0.034, 0.019, length(mUv));
-    float innerM = smoothstep(0.028, 0.016, length(mUv - vec2(-0.011, -0.006)));
-    float crescent = clamp(outerM - innerM, 0.0, 1.0) * rippleSlice;
-    float glow = exp(-dot(mUv, mUv) * 260.0) * 0.09;
-    col += vec3(0.82, 0.94, 0.92) * (crescent * 0.44 + glow);
+  float crestMask = clamp(slope * 20.0 + length(ambGrad) * 2.2, 0.0, 1.0);
+  if (uTheme == 1) {
+    // Sunlit warm-white glassy water glints
+    col += vec3(1.0, 1.0, 0.96) * (specSharp * 0.70 + specFill * 0.26) * crestMask;
+    col -= vec3(0.08, 0.11, 0.10) * clamp(-dot(simGrad, vec2(0.45, 0.58)) * 2.6, 0.0, 0.30);
   } else {
-    // Subtle diffused sunlit reflection in day mode (soft glow, no hard disc!)
-    float sunSoft = exp(-dot(mUv, mUv) * 320.0) * 0.30 * rippleSlice;
-    float sunHalo = exp(-dot(mUv, mUv) * 95.0) * 0.14;
-    col += vec3(1.0, 0.99, 0.94) * (sunSoft + sunHalo);
+    // Dramatic silver-pearl moonlit ripple crests against dark troughs
+    col += vec3(0.86, 0.96, 0.95) * (specSharp * 0.88 + specFill * 0.32 + rimSheen * 0.28) * crestMask;
+    col *= 1.0 - clamp(-dot(simGrad, vec2(0.45, 0.58)) * 3.0, 0.0, 0.38);
   }
 
-  fragColor = vec4(col, 1.0);
+  // Subtle Moon / Sun reflection warped dynamically by real wave normals
+  vec2 mUv = (uvTop - vec2(${ORB_X.toFixed(2)}, ${ORB_Y.toFixed(2)})) * vec2(aspect, 1.0);
+  mUv += vec2(grad.x, -grad.y) * 0.032;
+  float rippleSlice = 0.80 + 0.20 * sin(mUv.y * 190.0 + uTime * 2.2);
+
+  if (uTheme != 1) {
+    // Delicate tilted crescent moon reflection (matching Video_Project.mp4 00:11-00:16)
+    float ang = -0.35;
+    float cs = cos(ang);
+    float sn = sin(ang);
+    vec2 rUv = vec2(mUv.x * cs - mUv.y * sn, mUv.x * sn + mUv.y * cs);
+    rUv.x += sin(rUv.y * 145.0 + uTime * 2.0) * 0.0022;
+    float outerM = smoothstep(0.036, 0.025, length(rUv));
+    float innerM = smoothstep(0.030, 0.020, length(rUv - vec2(-0.012, -0.004)));
+    float crescent = clamp(outerM - innerM, 0.0, 1.0) * rippleSlice;
+    float halo = exp(-dot(mUv, mUv) * 190.0) * 0.095;
+    col += vec3(0.85, 0.95, 0.94) * (crescent * 0.54 + halo);
+  } else {
+    // Luminous warm sunlit reflection & soft radial glow (matching Video_Project.mp4 00:00-00:09)
+    float sunCore = exp(-dot(mUv, mUv) * 780.0) * 0.52 * rippleSlice;
+    float sunGlow = exp(-dot(mUv, mUv) * 72.0) * 0.20;
+    col += vec3(1.0, 0.99, 0.93) * (sunCore + sunGlow);
+  }
+
+  fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
 const SPRITE_VS = `#version 300 es
-in vec2 aUv;
+layout(location = 0) in vec2 aUv;
 
 uniform vec2 uRes;
 uniform vec2 uPos;
@@ -269,11 +457,10 @@ void main() {
   vec4 tex = texture(uTex, vUv);
   if (tex.a < 0.01) discard;
   if (uShadow > 0.5) {
-    fragColor = vec4(0.03, 0.09, 0.08, tex.a * (0.20 - uDepth * 0.08));
+    fragColor = vec4(0.02, 0.07, 0.07, tex.a * (0.22 - uDepth * 0.08));
   } else {
-    // Submerge deeper koi naturally into the pond water color
-    vec3 submerged = mix(tex.rgb, uWaterTint, uDepth * 0.52);
-    fragColor = vec4(submerged, tex.a * uOpacity * (1.0 - uDepth * 0.22));
+    vec3 submerged = mix(tex.rgb, uWaterTint, uDepth * 0.50);
+    fragColor = vec4(submerged, tex.a * uOpacity * (1.0 - uDepth * 0.20));
   }
 }`;
 
@@ -305,17 +492,66 @@ function createProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string)
   return p;
 }
 
-function createTextureFromImage(gl: WebGL2RenderingContext, img: HTMLImageElement): WebGLTexture | null {
+function createTextureFromImage(
+  gl: WebGL2RenderingContext,
+  img: HTMLImageElement,
+  repeat = false,
+): WebGLTexture | null {
   const tex = gl.createTexture();
   if (!tex) return null;
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const wrap = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
   gl.generateMipmap(gl.TEXTURE_2D);
   return tex;
+}
+
+function createWaveTarget(
+  gl: WebGL2RenderingContext,
+  w: number,
+  h: number,
+  useFloat: boolean,
+): { fbo: WebGLFramebuffer; tex: WebGLTexture } | null {
+  const fbo = gl.createFramebuffer();
+  const tex = gl.createTexture();
+  if (!fbo || !tex) return null;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, useFloat ? gl.LINEAR : gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, useFloat ? gl.LINEAR : gl.NEAREST);
+  if (useFloat) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  } else {
+    // Initialize packed 16-bit RGBA8 heightfield to exact zero (0.5 -> 0x80, 0x00)
+    const init = new Uint8Array(w * h * 4);
+    for (let i = 0; i < init.length; i += 4) {
+      init[i] = 128;
+      init[i + 1] = 0;
+      init[i + 2] = 128;
+      init[i + 3] = 0;
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, init);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  if (ok && useFloat) {
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (!ok) {
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(tex);
+    return null;
+  }
+  return { fbo, tex };
 }
 
 function createPetalCanvas(): HTMLCanvasElement {
@@ -342,18 +578,21 @@ interface WaterBackdropProps {
   theme: PondTheme;
   onToggleTheme: () => void;
   onRoseSecret: () => void;
+  onFeedKoi: () => void;
 }
 
-export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackdropProps) {
+export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret, onFeedKoi }: WaterBackdropProps) {
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const fgCanvasRef = useRef<HTMLCanvasElement>(null);
   const themeRef = useRef<PondTheme>(theme);
   const toggleRef = useRef(onToggleTheme);
   const roseRef = useRef(onRoseSecret);
+  const feedRef = useRef(onFeedKoi);
 
   themeRef.current = theme;
   toggleRef.current = onToggleTheme;
   roseRef.current = onRoseSecret;
+  feedRef.current = onFeedKoi;
 
   useEffect(() => {
     const bgCanvas = bgCanvasRef.current;
@@ -365,11 +604,15 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
     if (!gl || !fgCtx) return;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const hasFloatExt = !!(
+      gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')
+    );
 
-    const floorProg = createProgram(gl, WATER_VS, FLOOR_FS);
-    const surfaceProg = createProgram(gl, WATER_VS, SURFACE_FS);
+    const waveProg = createProgram(gl, QUAD_VS, WAVE_FS);
+    const floorProg = createProgram(gl, QUAD_VS, FLOOR_FS);
+    const surfaceProg = createProgram(gl, QUAD_VS, SURFACE_FS);
     const spriteProg = createProgram(gl, SPRITE_VS, SPRITE_FS);
-    if (!floorProg || !surfaceProg || !spriteProg) return;
+    if (!waveProg || !floorProg || !surfaceProg || !spriteProg) return;
 
     const quadVao = gl.createVertexArray();
     const quadBuf = gl.createBuffer();
@@ -411,7 +654,7 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshIbo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(meshIndices), gl.STATIC_DRAW);
 
-    // Offscreen FBO for 2-pass water refraction
+    // Offscreen underwater scene FBO for 2-pass refraction
     const fbo = gl.createFramebuffer();
     const sceneTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, sceneTex);
@@ -445,7 +688,8 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
     ]).then(([floorImg, kohakuImg, goldImg, sankeImg, pinkImg, skyImg, tanchoImg, platImg, lotusPadImg, lilyPadImg]) => {
       if (disposed) return;
 
-      const floorTex = createTextureFromImage(gl, floorImg);
+      // Seamless aspect-preserving cover fit (no tile edge seams)
+      const floorTex = createTextureFromImage(gl, floorImg, false);
       const htmlSprites: Record<KoiKey, HTMLImageElement> = {
         kohaku: kohakuImg,
         gold: goldImg,
@@ -463,8 +707,6 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         sky: { tex: createTextureFromImage(gl, skyImg), w: skyImg.naturalWidth || 480, h: skyImg.naturalHeight || 240 },
         tancho: { tex: createTextureFromImage(gl, tanchoImg), w: tanchoImg.naturalWidth || 480, h: tanchoImg.naturalHeight || 240 },
         platinum: { tex: createTextureFromImage(gl, platImg), w: platImg.naturalWidth || 480, h: platImg.naturalHeight || 240 },
-        lotus: { tex: createTextureFromImage(gl, lotusPadImg), w: lotusPadImg.naturalWidth || 320, h: lotusPadImg.naturalHeight || 310 },
-        lily: { tex: createTextureFromImage(gl, lilyPadImg), w: lilyPadImg.naturalWidth || 330, h: lilyPadImg.naturalHeight || 330 },
       };
 
       const petalCanvas = createPetalCanvas();
@@ -480,6 +722,49 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
       let vh = window.innerHeight;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+      // Ping-pong 2D wave simulation targets
+      let simW = 256;
+      let simH = 160;
+      let useFloat = hasFloatExt;
+      let waveA: { fbo: WebGLFramebuffer; tex: WebGLTexture } | null = null;
+      let waveB: { fbo: WebGLFramebuffer; tex: WebGLTexture } | null = null;
+      let ping = 0;
+
+      const rebuildWaveTargets = () => {
+        if (waveA) {
+          gl.deleteFramebuffer(waveA.fbo);
+          gl.deleteTexture(waveA.tex);
+        }
+        if (waveB) {
+          gl.deleteFramebuffer(waveB.fbo);
+          gl.deleteTexture(waveB.tex);
+        }
+        const aspect = vw / Math.max(1, vh);
+        if (aspect >= 1) {
+          simW = 256;
+          simH = Math.max(96, Math.round(256 / aspect));
+        } else {
+          simH = 256;
+          simW = Math.max(96, Math.round(256 * aspect));
+        }
+        waveA = createWaveTarget(gl, simW, simH, useFloat);
+        waveB = createWaveTarget(gl, simW, simH, useFloat);
+        if (!waveA || !waveB) {
+          if (waveA) {
+            gl.deleteFramebuffer(waveA.fbo);
+            gl.deleteTexture(waveA.tex);
+          }
+          if (waveB) {
+            gl.deleteFramebuffer(waveB.fbo);
+            gl.deleteTexture(waveB.tex);
+          }
+          useFloat = false;
+          waveA = createWaveTarget(gl, simW, simH, false);
+          waveB = createWaveTarget(gl, simW, simH, false);
+        }
+        ping = 0;
+      };
+
       const resize = () => {
         vw = window.innerWidth;
         vh = window.innerHeight;
@@ -493,21 +778,19 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+        rebuildWaveTargets();
       };
       resize();
 
-      // All 7 koi varieties on different depth levels (0.0=surface, 0.85=deep)
-      // Calm, steady curving paths across the pond & hero headline (no random direction switches!)
+      // All 7 koi varieties across 3 depth levels (0.0=surface, 0.85=deep)
       const koiList: KoiInstance[] = [
-        // Deep koi (tinted softly into water, calm slow curves)
         { x: 0.30, y: 0.28, angle: 0.22, speed: 0.012, length: 165, spriteKey: 'pink', phase: 0.2, curve: 0.04, depth: 0.72, surfaceHero: false },
         { x: 0.68, y: 0.26, angle: 2.85, speed: 0.011, length: 160, spriteKey: 'sky', phase: 1.5, curve: -0.04, depth: 0.78, surfaceHero: false },
         { x: 0.22, y: 0.78, angle: -0.35, speed: 0.012, length: 162, spriteKey: 'platinum', phase: 3.1, curve: -0.035, depth: 0.65, surfaceHero: false },
-        // Mid-depth koi
         { x: 0.50, y: 0.36, angle: 2.55, speed: 0.013, length: 168, spriteKey: 'tancho', phase: 2.0, curve: 0.045, depth: 0.42, surfaceHero: false },
         { x: 0.32, y: 0.66, angle: -0.55, speed: 0.013, length: 174, spriteKey: 'gold', phase: 4.4, curve: -0.04, depth: 0.35, surfaceHero: false },
         { x: 0.16, y: 0.44, angle: -0.55, speed: 0.013, length: 180, spriteKey: 'sanke', phase: 3.8, curve: 0.035, depth: 0.30, surfaceHero: false },
-        // Surface koi (crisp, vivid, weaving cleanly through the hero headline letters)
         { x: 0.42, y: 0.48, angle: -0.35, speed: 0.014, length: 178, spriteKey: 'kohaku', phase: 0.9, curve: -0.04, depth: 0.08, surfaceHero: true },
         { x: 0.64, y: 0.56, angle: -2.45, speed: 0.014, length: 172, spriteKey: 'tancho', phase: 2.7, curve: 0.04, depth: 0.12, surfaceHero: true },
         { x: 0.85, y: 0.42, angle: 2.35, speed: 0.012, length: 170, spriteKey: 'kohaku', phase: 4.9, curve: -0.035, depth: 0.18, surfaceHero: false },
@@ -525,74 +808,182 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         { x: 0.72, y: 0.28, rot: 1.5, vx: -0.0016, vy: 0.0014, vr: 0.09, scale: 0.92 },
       ];
 
-      const ripples: Ripple[] = [];
-      const trail: TrailNode[] = [];
       const padOffsets: PadOffset[] = LILY_PLACEMENTS.map(() => ({ ox: 0, oy: 0, vx: 0, vy: 0 }));
-      const wake = { x: 0.5, y: 0.5, vx: 0, vy: 0, lastTrailX: 0.5, lastTrailY: 0.5, lastTrailAt: 0 };
+
+      // Continuous pointer wake segment (queued per animation frame)
+      const wake = {
+        initialized: false,
+        x: 0.5,
+        y: 0.5,
+        prevX: 0.5,
+        prevY: 0.5,
+        vx: 0,
+        vy: 0,
+        pendingSeg: false,
+        segAX: 0.5,
+        segAY: 0.5,
+        segBX: 0.5,
+        segBY: 0.5,
+        segStr: 0,
+      };
+
+      const pendingDrop = { active: false, x: 0.5, y: 0.5, strength: -0.68, radius: 0.016 };
+      const pellets: FoodPellet[] = [];
       let lotusTaps = 0;
+      let lastTapAt = 0;
+      let lastTapX = 0;
+      let lastTapY = 0;
+      let holdTimer = 0;
+      let holdStartX = 0;
+      let holdStartY = 0;
+
+      const spawnFood = (cx: number, cy: number) => {
+        const nowSec = performance.now() * 0.001;
+        const count = 7;
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+          const dist = (0.008 + Math.random() * 0.028);
+          pellets.push({
+            x: Math.min(0.95, Math.max(0.05, cx + Math.cos(ang) * dist)),
+            y: Math.min(0.94, Math.max(0.08, cy + Math.sin(ang) * dist)),
+            vx: Math.cos(ang) * (0.004 + Math.random() * 0.004),
+            vy: Math.sin(ang) * (0.004 + Math.random() * 0.004),
+            radius: 3.2 + Math.random() * 1.9,
+            born: nowSec,
+            seed: Math.random() * 10,
+            eaten: false,
+          });
+        }
+        // Keep pellet pool reasonable even after playful repeated feeding
+        if (pellets.length > 28) {
+          pellets.splice(0, pellets.length - 28);
+        }
+        pendingDrop.active = true;
+        pendingDrop.x = cx;
+        pendingDrop.y = cy;
+        pendingDrop.strength = -0.62;
+        pendingDrop.radius = 0.017;
+        feedRef.current();
+      };
+
+      const clearHold = () => {
+        if (holdTimer) {
+          window.clearTimeout(holdTimer);
+          holdTimer = 0;
+        }
+      };
 
       const themeToInt = (t: PondTheme) => (t === 'day' ? 1 : t === 'rose' ? 2 : 0);
       let activeTheme = themeRef.current;
       let prevTheme = activeTheme;
       let wipeProgress = 1.0;
-      let wipeOrigin: [number, number] = [0.80, 0.24];
+      let wipeOrigin: [number, number] = [ORB_X, ORB_Y];
 
       const onPointerMove = (e: PointerEvent) => {
         const px = e.clientX / Math.max(1, vw);
         const py = e.clientY / Math.max(1, vh);
+        if (!wake.initialized) {
+          wake.initialized = true;
+          wake.x = px;
+          wake.y = py;
+          wake.prevX = px;
+          wake.prevY = py;
+          return;
+        }
         const dx = px - wake.x;
         const dy = py - wake.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist > 0.0015 && dist < 0.25) {
+          if (!wake.pendingSeg) {
+            wake.segAX = wake.x;
+            wake.segAY = wake.y;
+          }
+          wake.segBX = px;
+          wake.segBY = py;
+          const totalDist = Math.hypot(px - wake.segAX, py - wake.segAY);
+          // Negative press pushes water down cleanly like a finger trailing across a pond
+          wake.segStr = -Math.min(0.24, Math.max(0.055, totalDist * 2.8));
+          wake.pendingSeg = true;
+        }
+
         wake.vx = dx * 0.45 + wake.vx * 0.55;
         wake.vy = dy * 0.45 + wake.vy * 0.55;
+        wake.prevX = wake.x;
+        wake.prevY = wake.y;
         wake.x = px;
         wake.y = py;
 
-        const now = performance.now();
-        const stepDist = Math.hypot(px - wake.lastTrailX, py - wake.lastTrailY);
-        // Only spawn a detached straight line-wave after travelling a real distance + brief cooldown
-        if (stepDist > 0.085 && now - wake.lastTrailAt > 280) {
-          const tx = px - wake.lastTrailX;
-          const ty = py - wake.lastTrailY;
-          const len = Math.max(0.0001, Math.hypot(tx, ty));
-          trail.push({
-            x: px,
-            y: py,
-            birth: now * 0.001,
-            nx: tx / len,
-            ny: ty / len,
-          });
-          if (trail.length > 8) trail.shift();
-          wake.lastTrailX = px;
-          wake.lastTrailY = py;
-          wake.lastTrailAt = now;
+        // Cancel press-and-hold feed if pointer moved meaningfully
+        if (holdTimer && Math.hypot(px - holdStartX, py - holdStartY) > 0.03) {
+          clearHold();
         }
 
-        // Gently push nearby floating petals along cursor current
+        // Gently push nearby floating petals & fish food pellets along cursor current
         for (const p of petals) {
           const pdx = p.x - px;
           const pdy = p.y - py;
-          const dist = Math.hypot(pdx, pdy);
-          if (dist > 0.001 && dist < 0.14) {
-            const push = (1 - dist / 0.14) * 0.0006;
-            p.vx += (pdx / dist) * push + wake.vx * 0.008;
-            p.vy += (pdy / dist) * push + wake.vy * 0.008;
+          const pd = Math.hypot(pdx, pdy);
+          if (pd > 0.001 && pd < 0.14) {
+            const push = (1 - pd / 0.14) * 0.0006;
+            p.vx += (pdx / pd) * push + wake.vx * 0.008;
+            p.vy += (pdy / pd) * push + wake.vy * 0.008;
+          }
+        }
+        for (const fp of pellets) {
+          const pdx = fp.x - px;
+          const pdy = fp.y - py;
+          const pd = Math.hypot(pdx, pdy);
+          if (pd > 0.001 && pd < 0.11) {
+            const push = (1 - pd / 0.11) * 0.0008;
+            fp.vx += (pdx / pd) * push + wake.vx * 0.010;
+            fp.vy += (pdy / pd) * push + wake.vy * 0.010;
           }
         }
       };
 
       const onPointerDown = (e: PointerEvent) => {
         const target = e.target as HTMLElement | null;
-        if (target && target.closest('button, input, select, textarea, a, .sheet-card, .date-bar, .stat-tile, .heatmap-card, .modal-panel')) {
+        const isOrbHint = !!(target && target.closest('.pond-orb-hint'));
+        if (
+          !isOrbHint &&
+          target &&
+          target.closest('button, input, select, textarea, a, .sheet-card, .date-bar, .stat-tile, .heatmap-card, .modal-panel')
+        ) {
           return;
         }
 
         const px = e.clientX / Math.max(1, vw);
         const py = e.clientY / Math.max(1, vh);
+        const nowMs = performance.now();
+        const isNearOrb = isOrbHint || Math.hypot(px - ORB_X, py - ORB_Y) < 0.09;
 
-        // Clicking the Crescent Moon / Sun reflection in top-right water toggles Day <-> Night
-        if (Math.hypot(px - 0.80, py - 0.24) < 0.09) {
+        // Clicking the Crescent Moon / Sun reflection triggers the circular wipe + ripple
+        if (isNearOrb) {
           wipeOrigin = [px, py];
-          toggleRef.current();
+          if (!isOrbHint) {
+            toggleRef.current();
+          }
+        }
+
+        // Natural koi feeding: double-tap / double-click OR press-and-hold on open pond water (no button!)
+        if (!isNearOrb) {
+          if (nowMs - lastTapAt < 360 && Math.hypot(px - lastTapX, py - lastTapY) < 0.085) {
+            clearHold();
+            lastTapAt = 0;
+            spawnFood(px, py);
+            return;
+          }
+          lastTapAt = nowMs;
+          lastTapX = px;
+          lastTapY = py;
+          holdStartX = px;
+          holdStartY = py;
+          clearHold();
+          holdTimer = window.setTimeout(() => {
+            holdTimer = 0;
+            spawnFood(px, py);
+          }, 450);
         }
 
         // Tapping a lotus 5 times turns the pond Rose Quartz
@@ -608,7 +999,7 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           }
         }
 
-        // Nudge nearby lily pads & petals outward from the tap ripple wave
+        // Nudge nearby lily pads & petals outward from the tap wave
         for (let i = 0; i < LILY_PLACEMENTS.length; i++) {
           const pad = LILY_PLACEMENTS[i];
           const dx = pad.x - px;
@@ -631,33 +1022,69 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           }
         }
 
-        // Circle ripples ONLY appear when user taps/clicks!
-        ripples.push({ x: px, y: py, birth: performance.now() * 0.001, strength: 1.0 });
-        if (ripples.length > 6) ripples.shift();
+        // Crisp water drop impulse for taps/clicks -> multi-ring glossy expanding wave!
+        pendingDrop.active = true;
+        pendingDrop.x = px;
+        pendingDrop.y = py;
+        pendingDrop.strength = -0.68;
+        pendingDrop.radius = 0.016;
+      };
+
+      const onPointerLeave = () => {
+        wake.initialized = false;
+        wake.pendingSeg = false;
+        clearHold();
+      };
+
+      const onPointerUp = () => {
+        clearHold();
       };
 
       window.addEventListener('resize', resize, { passive: true });
       window.addEventListener('pointermove', onPointerMove, { passive: true });
       window.addEventListener('pointerdown', onPointerDown, { passive: true });
+      window.addEventListener('pointerup', onPointerUp, { passive: true });
+      window.addEventListener('pointercancel', onPointerUp, { passive: true });
+      window.addEventListener('pointerleave', onPointerLeave, { passive: true });
 
       const start = performance.now();
       let lastTime = start;
 
+      // Uniform locations: waveProg
+      const uWvPrev = gl.getUniformLocation(waveProg, 'uPrev');
+      const uWvTexel = gl.getUniformLocation(waveProg, 'uTexel');
+      const uWvAspect = gl.getUniformLocation(waveProg, 'uAspect');
+      const uWvUseFloat = gl.getUniformLocation(waveProg, 'uUseFloat');
+      const uWvDamp = gl.getUniformLocation(waveProg, 'uDamping');
+      const uWvSegA = gl.getUniformLocation(waveProg, 'uSegA');
+      const uWvSegB = gl.getUniformLocation(waveProg, 'uSegB');
+      const uWvSegStr = gl.getUniformLocation(waveProg, 'uSegStrength');
+      const uWvSegRad = gl.getUniformLocation(waveProg, 'uSegRadius');
+      const uWvDropPos = gl.getUniformLocation(waveProg, 'uDropPos');
+      const uWvDropStr = gl.getUniformLocation(waveProg, 'uDropStrength');
+      const uWvDropRad = gl.getUniformLocation(waveProg, 'uDropRadius');
+      const uWvKoiWake = gl.getUniformLocation(waveProg, 'uKoiWake');
+      const uWvKoiStr = gl.getUniformLocation(waveProg, 'uKoiWakeStr');
+
+      // Uniform locations: floorProg
       const uFlFloor = gl.getUniformLocation(floorProg, 'uFloor');
       const uFlRes = gl.getUniformLocation(floorProg, 'uRes');
+      const uFlTime = gl.getUniformLocation(floorProg, 'uTime');
       const uFlTheme = gl.getUniformLocation(floorProg, 'uTheme');
       const uFlPrev = gl.getUniformLocation(floorProg, 'uPrevTheme');
       const uFlWipe = gl.getUniformLocation(floorProg, 'uWipe');
       const uFlOrigin = gl.getUniformLocation(floorProg, 'uWipeOrigin');
 
+      // Uniform locations: surfaceProg
       const uSfScene = gl.getUniformLocation(surfaceProg, 'uScene');
+      const uSfWave = gl.getUniformLocation(surfaceProg, 'uWave');
+      const uSfWaveSize = gl.getUniformLocation(surfaceProg, 'uWaveSize');
       const uSfRes = gl.getUniformLocation(surfaceProg, 'uRes');
       const uSfTime = gl.getUniformLocation(surfaceProg, 'uTime');
       const uSfTheme = gl.getUniformLocation(surfaceProg, 'uTheme');
-      const uSfRipples = gl.getUniformLocation(surfaceProg, 'uRipples');
-      const uSfTrail = gl.getUniformLocation(surfaceProg, 'uTrail');
-      const uSfTrailDir = gl.getUniformLocation(surfaceProg, 'uTrailDir');
+      const uSfUseFloat = gl.getUniformLocation(surfaceProg, 'uUseFloat');
 
+      // Uniform locations: spriteProg
       const uSpRes = gl.getUniformLocation(spriteProg, 'uRes');
       const uSpPos = gl.getUniformLocation(spriteProg, 'uPos');
       const uSpSize = gl.getUniformLocation(spriteProg, 'uSize');
@@ -672,12 +1099,13 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
       const uSpDepth = gl.getUniformLocation(spriteProg, 'uDepth');
       const uSpTint = gl.getUniformLocation(spriteProg, 'uWaterTint');
 
+      let simAccum = 0;
+
       const render = (now: number) => {
         if (disposed) return;
         const dt = Math.min(0.05, (now - lastTime) * 0.001);
         lastTime = now;
         const t = (now - start) * 0.001;
-        const nowSec = now * 0.001;
 
         if (themeRef.current !== activeTheme) {
           prevTheme = activeTheme;
@@ -688,10 +1116,9 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           wipeProgress = Math.min(1.0, wipeProgress + dt * 1.15);
         }
 
-        // Decay cursor wake smoothly & update lily pad spring physics
+        // Smooth decay & lily pad spring physics
         wake.vx *= Math.pow(0.08, dt);
         wake.vy *= Math.pow(0.08, dt);
-
         for (const po of padOffsets) {
           po.ox += po.vx * dt;
           po.oy += po.vy * dt;
@@ -702,12 +1129,76 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           po.vy *= damp;
         }
 
-        // Smooth, steady koi swimming along sweeping arcs (no abrupt direction changes!)
+        // Update floating fish food pellets & calm koi swimming (only food attracts koi!)
+        const nowSec = now * 0.001;
+        for (let i = pellets.length - 1; i >= 0; i--) {
+          const fp = pellets[i];
+          if (fp.eaten || nowSec - fp.born > 28) {
+            pellets.splice(i, 1);
+            continue;
+          }
+          if (!reducedMotion) {
+            fp.vx *= Math.pow(0.18, dt);
+            fp.vy *= Math.pow(0.18, dt);
+            fp.x = Math.min(0.96, Math.max(0.04, fp.x + fp.vx * dt + Math.sin(t * 0.8 + fp.seed) * 0.0005 * dt));
+            fp.y = Math.min(0.95, Math.max(0.06, fp.y + fp.vy * dt + Math.cos(t * 0.7 + fp.seed) * 0.0004 * dt));
+          }
+        }
+
+        const attractedSet = new Set<KoiInstance>();
+        if (pellets.length > 0 && !reducedMotion) {
+          // Pick up to 3 closest koi to gently curve toward floating food
+          const cx = pellets.reduce((s, p) => s + p.x, 0) / pellets.length;
+          const cy = pellets.reduce((s, p) => s + p.y, 0) / pellets.length;
+          const ranked = [...koiList].sort(
+            (a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy),
+          );
+          for (let i = 0; i < Math.min(3, ranked.length); i++) {
+            attractedSet.add(ranked[i]);
+          }
+        }
+
         if (!reducedMotion) {
           for (const koi of koiList) {
-            koi.angle += koi.curve * dt;
-            koi.x += Math.cos(koi.angle) * koi.speed * dt;
-            koi.y += Math.sin(koi.angle) * koi.speed * dt;
+            let speedMult = 1.0;
+            if (attractedSet.has(koi) && pellets.length > 0) {
+              // Steer gently toward nearest floating pellet
+              let nearest: FoodPellet | null = null;
+              let bestDist = Infinity;
+              for (const fp of pellets) {
+                if (fp.eaten) continue;
+                const d = Math.hypot(fp.x - koi.x, fp.y - koi.y);
+                if (d < bestDist) {
+                  bestDist = d;
+                  nearest = fp;
+                }
+              }
+              if (nearest) {
+                const desired = Math.atan2(nearest.y - koi.y, nearest.x - koi.x);
+                const diff = ((desired - koi.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+                const maxTurn = 2.0 * dt;
+                koi.angle += Math.max(-maxTurn, Math.min(maxTurn, diff));
+                speedMult = 1.95;
+
+                // Snout check for nibbling pellet
+                const snoutX = koi.x + Math.cos(koi.angle) * (koi.length * 0.24 / Math.max(1, vw));
+                const snoutY = koi.y + Math.sin(koi.angle) * (koi.length * 0.24 / Math.max(1, vh));
+                if (Math.hypot(nearest.x - snoutX, nearest.y - snoutY) < 0.032) {
+                  nearest.eaten = true;
+                  if (!pendingDrop.active) {
+                    pendingDrop.active = true;
+                    pendingDrop.x = nearest.x;
+                    pendingDrop.y = nearest.y;
+                    pendingDrop.strength = -0.34;
+                    pendingDrop.radius = 0.014;
+                  }
+                }
+              }
+            } else {
+              koi.angle += koi.curve * dt;
+            }
+            koi.x += Math.cos(koi.angle) * koi.speed * speedMult * dt;
+            koi.y += Math.sin(koi.angle) * koi.speed * speedMult * dt;
             if (koi.x < -0.15) koi.x = 1.15;
             if (koi.x > 1.15) koi.x = -0.15;
             if (koi.y < -0.15) koi.y = 1.15;
@@ -715,14 +1206,78 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           }
         }
 
+        // ---- PASS 0: Step 2D Wave Heightfield PDE (ping-pong at fixed ~60Hz step) ----
+        const aspect = vw / Math.max(1, vh);
+        if (waveA && waveB && !reducedMotion) {
+          simAccum = Math.min(0.04, simAccum + dt);
+          const stepDt = 1 / 60;
+          let steps = 0;
+          while (simAccum >= stepDt && steps < 2) {
+            simAccum -= stepDt;
+            steps++;
+            const src = ping === 0 ? waveA : waveB;
+            const dst = ping === 0 ? waveB : waveA;
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+            gl.viewport(0, 0, simW, simH);
+            gl.disable(gl.BLEND);
+            gl.useProgram(waveProg);
+            gl.bindVertexArray(quadVao);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, src.tex);
+            gl.uniform1i(uWvPrev, 0);
+            gl.uniform2f(uWvTexel, 1 / simW, 1 / simH);
+            gl.uniform1f(uWvAspect, aspect);
+            gl.uniform1i(uWvUseFloat, useFloat ? 1 : 0);
+            gl.uniform1f(uWvDamp, 0.988);
+
+            // Inject continuous cursor wake segment in bottom-up UV
+            if (wake.pendingSeg && steps === 1) {
+              gl.uniform2f(uWvSegA, wake.segAX, 1.0 - wake.segAY);
+              gl.uniform2f(uWvSegB, wake.segBX, 1.0 - wake.segBY);
+              gl.uniform1f(uWvSegStr, wake.segStr);
+              gl.uniform1f(uWvSegRad, 0.022);
+              wake.pendingSeg = false;
+            } else {
+              gl.uniform1f(uWvSegStr, 0.0);
+            }
+
+            // Inject tap/click splash impulse in bottom-up UV
+            if (pendingDrop.active && steps === 1) {
+              gl.uniform2f(uWvDropPos, pendingDrop.x, 1.0 - pendingDrop.y);
+              gl.uniform1f(uWvDropStr, pendingDrop.strength);
+              gl.uniform1f(uWvDropRad, pendingDrop.radius);
+              pendingDrop.active = false;
+            } else {
+              gl.uniform1f(uWvDropStr, 0.0);
+            }
+
+            // Whisper-soft surface wake trailing the two hero surface koi
+            const heroKoi = koiList.filter((k) => k.surfaceHero);
+            const kw = new Float32Array(4);
+            for (let i = 0; i < 2; i++) {
+              const hk = heroKoi[i];
+              if (hk) {
+                kw[i * 2] = hk.x;
+                kw[i * 2 + 1] = 1.0 - hk.y;
+              }
+            }
+            gl.uniform2fv(uWvKoiWake, kw);
+            gl.uniform1f(uWvKoiStr, steps === 1 ? Math.sin(t * 2.8) * 0.008 - 0.006 : 0.0);
+
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            ping = 1 - ping;
+          }
+        }
+
         const waterTint: [number, number, number] =
           activeTheme === 'day'
-            ? [0.70, 0.84, 0.79]
+            ? [0.73, 0.87, 0.82]
             : activeTheme === 'rose'
-              ? [0.24, 0.13, 0.18]
-              : [0.10, 0.23, 0.24];
+              ? [0.20, 0.11, 0.15]
+              : [0.06, 0.15, 0.16];
 
-        // ---- PASS 1: Render Pond Floor + Deep/Mid Koi into offscreen FBO ----
+        // ---- PASS 1: Render Pond Floor + Voronoi Caustics + Deep/Mid Koi into offscreen FBO ----
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.viewport(0, 0, bgCanvas.width, bgCanvas.height);
         gl.disable(gl.BLEND);
@@ -732,6 +1287,7 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         gl.bindTexture(gl.TEXTURE_2D, floorTex);
         gl.uniform1i(uFlFloor, 0);
         gl.uniform2f(uFlRes, vw, vh);
+        gl.uniform1f(uFlTime, t);
         gl.uniform1i(uFlTheme, themeToInt(activeTheme));
         gl.uniform1i(uFlPrev, themeToInt(prevTheme));
         gl.uniform1f(uFlWipe, wipeProgress);
@@ -784,7 +1340,6 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           gl.drawElements(gl.TRIANGLES, meshIndices.length, gl.UNSIGNED_SHORT, 0);
         };
 
-        // Draw deep & mid koi sorted deepest -> shallowest inside the underwater FBO so ripples refract them!
         const mobileScale = vw < 560 ? 0.62 : 1.0;
         const sortedKoi = [...koiList].sort((a, b) => b.depth - a.depth);
         for (const koi of sortedKoi) {
@@ -795,7 +1350,8 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           drawMeshSprite(sp.tex, koi.x * vw, koi.y * vh, w, h, koi.angle + Math.PI, koi.phase, 0.14, koi.depth, true, 0.94);
         }
 
-        // ---- PASS 2: Refract Underwater FBO + Draw Water Surface Ripples & Crescent Moon ----
+        // ---- PASS 2: Refract Underwater FBO using Wave PDE Normals + Glossy Highlights + Moon/Sun ----
+        const currentWave = ping === 0 ? waveA : waveB;
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, bgCanvas.width, bgCanvas.height);
         gl.disable(gl.BLEND);
@@ -804,37 +1360,17 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, sceneTex);
         gl.uniform1i(uSfScene, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, currentWave ? currentWave.tex : sceneTex);
+        gl.uniform1i(uSfWave, 1);
+        gl.uniform2f(uSfWaveSize, simW, simH);
         gl.uniform2f(uSfRes, vw, vh);
         gl.uniform1f(uSfTime, t);
         gl.uniform1i(uSfTheme, themeToInt(activeTheme));
-
-        const rippleArr = new Float32Array(24);
-        for (let i = 0; i < ripples.length && i < 6; i++) {
-          const r = ripples[i];
-          const age = nowSec - r.birth;
-          rippleArr[i * 4] = r.x;
-          rippleArr[i * 4 + 1] = r.y;
-          rippleArr[i * 4 + 2] = age;
-          rippleArr[i * 4 + 3] = age < 3.0 ? r.strength : 0.0;
-        }
-        const trailArr = new Float32Array(32);
-        const trailDirArr = new Float32Array(16);
-        for (let i = 0; i < trail.length && i < 8; i++) {
-          const tn = trail[i];
-          const age = nowSec - tn.birth;
-          trailArr[i * 4] = tn.x;
-          trailArr[i * 4 + 1] = tn.y;
-          trailArr[i * 4 + 2] = age;
-          trailArr[i * 4 + 3] = age < 1.8 ? 1.0 : 0.0;
-          trailDirArr[i * 2] = tn.nx;
-          trailDirArr[i * 2 + 1] = tn.ny;
-        }
-        gl.uniform4fv(uSfRipples, rippleArr);
-        gl.uniform4fv(uSfTrail, trailArr);
-        gl.uniform2fv(uSfTrailDir, trailDirArr);
+        gl.uniform1i(uSfUseFloat, useFloat ? 1 : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        // ---- PASS 3: Surface Petals (in WebGL, below foreground hero weave) ----
+        // ---- PASS 3: Floating Lotus Petals ----
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(spriteProg);
@@ -843,20 +1379,19 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
         gl.uniform1f(uSpTime, t);
         gl.uniform1i(uSpTex, 0);
 
+        const petalScale = vw < 560 ? 0.72 : 1.0;
         for (const p of petals) {
           if (!reducedMotion) {
-            // Gently damp extra velocity back toward calm ambient drift
             p.vx = p.vx * 0.992 + 0.0005 * Math.cos(t * 0.3 + p.rot) * dt;
             p.vy = p.vy * 0.992 + 0.0004 * Math.sin(t * 0.25 + p.rot) * dt;
             p.x = (p.x + p.vx * dt + 1) % 1;
             p.y = (p.y + p.vy * dt + 1) % 1;
             p.rot += p.vr * dt;
           }
-          const petalScale = vw < 560 ? 0.72 : 1.0;
           drawMeshSprite(petalTex, p.x * vw, p.y * vh, 17 * p.scale * petalScale, 17 * p.scale * petalScale, p.rot, 0, 0, 0, true, 0.92);
         }
 
-        // ---- PASS 4: Surface Koi weaving over hero letters, FOLLOWED BY Lily Pads & Lotuses ON TOP so NO fish ever goes onto a lily pad ----
+        // ---- PASS 4: Surface Koi weaving over hero letters, FOLLOWED BY Lily Pads & Lotuses ON TOP ----
         const fgScale = vw < 560 ? 0.62 : 1.0;
         const padScale = vw < 560 ? 0.56 : 1.0;
         fgCtx.clearRect(0, 0, fgCanvas.width, fgCanvas.height);
@@ -893,7 +1428,43 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
           fgCtx.restore();
         }
 
-        // Draw Lily Pads & Lotuses LAST so EVERY koi swims strictly underneath them!
+        // Floating fish food pellets bobbing gently on water surface (below lily pads!)
+        for (const fp of pellets) {
+          const age = Math.max(0, nowSec - fp.born);
+          const fadeOut = age > 23 ? Math.max(0, 1 - (age - 23) / 5) : 1;
+          const px = fp.x * vw;
+          const py = fp.y * vh;
+          const r = fp.radius * fgScale;
+          fgCtx.save();
+          fgCtx.globalAlpha = fadeOut;
+          // Soft meniscus ring right after pellet splashes in
+          if (age < 1.1) {
+            const mr = r + age * 22 * fgScale;
+            fgCtx.strokeStyle = activeTheme === 'day'
+              ? `rgba(255, 255, 252, ${(1 - age / 1.1) * 0.55})`
+              : `rgba(215, 240, 236, ${(1 - age / 1.1) * 0.45})`;
+            fgCtx.lineWidth = 1.2;
+            fgCtx.beginPath();
+            fgCtx.arc(px, py, mr, 0, Math.PI * 2);
+            fgCtx.stroke();
+          }
+          // Subtle underwater shadow
+          fgCtx.fillStyle = 'rgba(8, 20, 18, 0.30)';
+          fgCtx.beginPath();
+          fgCtx.arc(px + 2, py + 3, r * 1.02, 0, Math.PI * 2);
+          fgCtx.fill();
+          // Warm toasted-amber floating koi pellet
+          const pg = fgCtx.createRadialGradient(px - r * 0.3, py - r * 0.3, r * 0.1, px, py, r);
+          pg.addColorStop(0, '#f2c87e');
+          pg.addColorStop(0.65, '#c48335');
+          pg.addColorStop(1, '#7a4818');
+          fgCtx.fillStyle = pg;
+          fgCtx.beginPath();
+          fgCtx.arc(px, py, r, 0, Math.PI * 2);
+          fgCtx.fill();
+          fgCtx.restore();
+        }
+
         for (let i = 0; i < LILY_PLACEMENTS.length; i++) {
           const pad = LILY_PLACEMENTS[i];
           const po = padOffsets[i];
@@ -938,9 +1509,21 @@ export function WaterBackdrop({ theme, onToggleTheme, onRoseSecret }: WaterBackd
       return () => {
         if (rafId) cancelAnimationFrame(rafId);
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        clearHold();
         window.removeEventListener('resize', resize);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        window.removeEventListener('pointerleave', onPointerLeave);
+        if (waveA) {
+          gl.deleteFramebuffer(waveA.fbo);
+          gl.deleteTexture(waveA.tex);
+        }
+        if (waveB) {
+          gl.deleteFramebuffer(waveB.fbo);
+          gl.deleteTexture(waveB.tex);
+        }
       };
     });
 
